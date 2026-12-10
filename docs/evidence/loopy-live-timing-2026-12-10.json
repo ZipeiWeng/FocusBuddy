@@ -1,7 +1,7 @@
 {
   "schema": "focusbuddy-loopy-public-metrics-v1",
   "date_utc": "2026-12-10",
-  "collection": "Anonymised subset of completed live Windows-to-ESP32 Loopy turns selected from four test runs.",
+  "collection": "Anonymised subset of live Windows-to-ESP32 Loopy turns across five runs before and after the latency changes.",
   "method": "Matched chat_text_ready, chat_turn_submitted, chat_audio_queued and chat_reply_started by turn revision within each run. Durations are whole-turn measurements or separately logged durations for the named stage. Utterance endpoints are estimated by the bridge. Null indicates no timing was logged for that stage.",
   "configuration": {
     "en-US": "Warm B local fast voice",
@@ -23,8 +23,17 @@
     ["T4", "zh-CN", 15, 1625, 2563, 13218, 19375],
     ["T5", "zh-CN", 34, 13157, 2203, 33203, 49469],
     ["T6", "en-US", 29, 7453, 1766, 1141, 10891],
-    ["T7", "en-US", 64, 12125, 1328, 2063, 16531]
+    ["T7", "en-US", 64, 12125, 1328, 2063, 16531],
+    ["T8", "en-US", 51, 2078, 1344, 2156, 13937],
+    ["T9", "en-US", 57, 2063, 1109, 2391, 6438],
+    ["T10", "en-US", 57, 2516, 969, 0, 4250],
+    ["T11", "en-US", 19, 2000, 1375, 1437, 5422]
   ],
+  "latency_update": {
+    "trials": ["T8", "T9", "T10", "T11"],
+    "accepted_on_pc_when_board_admission_failed": ["T9"],
+    "exact_wav_cache_hit": ["T10"]
+  },
   "focus_voice_exit": {
     "language": "zh-CN",
     "observed_runs": 1,

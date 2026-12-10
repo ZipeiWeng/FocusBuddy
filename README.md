@@ -8,6 +8,8 @@ This is an IoT project designed to monitor people at work and ensure they don't 
 - [课程实验数据与图表](docs/evidence/FocusBuddy_Loopy_coursework_evidence_complete_2026-12-10.zip)包含可公开的脱敏数据、测量结果和复现材料。[后续实机语音与退出专注测量](docs/evidence/loopy-live-timing-2026-12-10.json)单独列出真人测试的延迟。
 - [`firmware/Loopy_ESP32_v12_3`](firmware/Loopy_ESP32_v12_3)包含 ESP32-S3 固件源码和空白网络配置模板。源码包含已通过编译的严肃警告取消补丁。构建说明见[固件文档](docs/loopy_firmware_voice.md)。
 
+发布时 Loopy 的 100 项测试和专注逻辑的 87 项测试通过。全库 2,881 项测试仍有 7 项失败和 47 项错误，集中在 Camera 实验的实时界面、手部提问门控及语音实验接口等路径。
+
 ## 课程验收与视觉AI价值研究
 
 新增真实`local`用户学习后端与A／B／C同源对照入口：A冻结本地原型，B本地＋用户学习，C在独立分支增加获准的视觉API。默认不调用云端，C未执行不计作零准确率；轮间训练和新环境人工评价分别审计。见[完整运行手册](docs/camera_ai_value_runbook.md)、[研究设计](docs/camera_ai_value_study.md)和[课程完成跟踪](docs/focusbuddy_completion_tracker.md)。[证据目录](docs/focusbuddy_evidence_catalog_2026-12-10.md)列出了真人交流和视觉对照的已测结果。跨环境 80% 验收仍待完成。
