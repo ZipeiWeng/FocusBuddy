@@ -1,12 +1,25 @@
 # Loopy
 
+<img align="right" width="224" src="showcase/loopy-preview.gif" alt="Loopy wakes up and waves its cardboard arm.">
+
 **A desk robot that helps you get back to what you meant to do.**
 
 I opened RedNote to look for a typeface. A few swipes later, I was watching a video about chicken wings. Blocking the app would have blocked my design references too. So I built Loopy, a study buddy that asks what I’m working on before it decides when to interrupt.
 
-[![Loopy at my desk, with two bright blue eyes set into a handmade cardboard case](showcase/loopy.jpg)](showcase/Loopy.mp4)
+### Watch Loopy in action · 4 min 39 sec
 
-**[Watch the demo · 4 min 39 sec](showcase/Loopy.mp4)** · [Interactive chapters](showcase/index.html) · 720p MP4 · Original dialogue and English captions · No voice-over
+https://github.com/user-attachments/assets/56f7d2a9-cd77-4d5e-8277-4a8747694eaf
+
+**[Download the 720p MP4](https://raw.githubusercontent.com/ZipeiWeng/FocusBuddy/main/showcase/Loopy.mp4)** · Original dialogue and English captions · No voice-over
+
+<details>
+<summary>Photo and local chapter player</summary>
+
+![Loopy at my desk, with two bright blue eyes set into a handmade cardboard case](showcase/loopy.jpg)
+
+To jump between scenes, open `showcase/index.html` in a browser after downloading the repository. Keep the video and player files together in the same folder.
+
+</details>
 
 [A focus session](#a-focus-session) · [System design](#system-design) · [Setup and evidence](#setup-and-evidence)
 
