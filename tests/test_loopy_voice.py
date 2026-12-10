@@ -10,14 +10,53 @@ import wave
 from data_fusion.loopy_dialogue import ChatTurnBuffer
 from data_fusion.loopy_sensevoice import LoopySenseVoiceTranscriber
 from data_fusion.loopy_voice import (LoopyTranscriber, PCWakeListener, canonical_robot_command,
-                                    is_conversation_end, is_focus_goal_filler, parse_focus_reply,
+                                    is_conversation_end, is_focus_check_request, is_focus_goal_filler,
+                                    is_mode_status_request, parse_focus_reply,
                                     parse_focus_start_goal, parse_reminder_control, parse_timer,
                                     spoken_reminder_plan, split_wake_word)
-from scripts.run_loopy import _reply_voice_busy, _route_spoken_control
+from scripts.run_loopy import _pc_speech_pending, _reply_voice_busy, _route_spoken_control
 
 
 class LoopyVoiceTest(unittest.TestCase):
     now = datetime(2026, 12, 10, 3, tzinfo=UTC)
+
+    def test_missing_time_does_not_replace_clear_alarm_intent_with_second_language(self):
+        recognizer = object.__new__(LoopyTranscriber)
+        recognizer._transcriber = Mock()
+        for text in ("设个闹钟", "开始计时", "Set an alarm", "Set a countdown"):
+            with self.subTest(text=text):
+                recognizer._transcriber.reset_mock()
+                first = dict(speech_detected=True, text=text, quality={'audio_duration_seconds': 1.5})
+                recognizer._transcriber.transcribe.return_value = first
+                self.assertIs(recognizer._transcribe_whisper(b'', 'auto'), first)
+                recognizer._transcriber.transcribe.assert_called_once()
+
+    def test_mode_questions_are_clear_bilingual_intents_not_attention_checks(self):
+        for text in ("What mode are you in?", "Are you in focus mode?", "Am I in focus mode?",
+                     "Are we focusing?", "Hey Loopy, which mode are we in right now?",
+                     "What's your current status?", "Is focus mode still on?", "Am I in daily mode now?",
+                     "Loopy, what model are you in?", "Could you tell me what mode you are in?",
+                     "你现在是什么模式？", "现在是专注状态吗", "Loopy，你在什么模式呀？",
+                     "你現在是什麼狀態？", "现在是专住模试吗？", "你现在处于什么状态？",
+                     "请问，现在是专注模式还是日常模式？", "你是不是在专注模式？",
+                     "开启专注模式了吗？", "专注模式开着吗？", "我们 现在 是 日常 模式 吗？"):
+            with self.subTest(text=text):
+                self.assertTrue(is_mode_status_request(text))
+                self.assertTrue(LoopyTranscriber._clear_intent(text))
+                self.assertFalse(is_focus_check_request(text))
+                self.assertIsNone(parse_focus_start_goal(text))
+                self.assertNotIn(canonical_robot_command(text), ("我要工作了", "结束专注"))
+
+    def test_mode_query_does_not_claim_controls_or_general_chat(self):
+        for text in ("Start focus mode", "Loopy, end focus mode", "Please turn off focus mode.",
+                     "开启专注模式", "切换到专注模式", "关闭专注模式", "回到日常模式",
+                     "开启专注模式，我要写论文", "我在专注模式", "你在专注吗",
+                     "What is focus mode?", "What mood are you in?", "What model are you?",
+                     "Show me what mode you are in on the diagram.", "Are we focusing on work?",
+                     "Am I distracted?", "Am I on task?", "我在分心吗？", "检查一下我有没有分心",
+                     "现在这个模式怎么样？", "What mode are you in? Start focus mode.", "Loopy", ""):
+            with self.subTest(text=text):
+                self.assertFalse(is_mode_status_request(text))
 
     def test_chat_waits_for_two_seconds_and_joins_speech_after_endpoint(self):
         turn = ChatTurnBuffer()
@@ -76,6 +115,22 @@ class LoopyVoiceTest(unittest.TestCase):
         pc_window['result'] = {'transcription': {'speech_detected': True}}
         self.assertTrue(_reply_voice_busy(state, pc_window, microphone, preparing=True))
         self.assertTrue(_reply_voice_busy(state, pc_window, microphone))
+
+    def test_board_timeout_must_not_discard_speech_waiting_for_native_tail(self):
+        # poll() already consumed the desktop result. The PC listener no
+        # longer reports speech while the board finishes its separate clip.
+        mic = SimpleNamespace(speech_in_progress=False)
+        slot = dict(done=False, listening=True, result=None)
+        self.assertFalse(_pc_speech_pending(None, None))
+        self.assertFalse(_pc_speech_pending(slot, mic))
+        slot['result'] = dict(transcription=dict(speech_detected=False))
+        self.assertFalse(_pc_speech_pending(slot, mic))
+        slot['result'] = dict(transcription=dict(speech_detected=True))
+        self.assertTrue(_pc_speech_pending(slot, mic))
+        slot['done'] = True
+        self.assertFalse(_pc_speech_pending(slot, mic))
+        slot.update(done=False, listening=False)
+        self.assertFalse(_pc_speech_pending(slot, mic))
 
     def test_direct_bilingual_goodbye_stops_input_without_sending_prompt(self):
         for text in ('拜拜！', 'Loopy，不和你聊了', 'Goodbye!', 'Hey Loopy, stop chatting.'):
@@ -309,6 +364,46 @@ class LoopyVoiceTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIsNone(parse_focus_reply(text))
 
+    def test_focus_reply_understands_spoken_confirmation_with_an_explanation(self):
+        for text in ("对呀，我在找素材。", "是啊我在查接口", "没错，我在写代码。", "有关系啊！", "嗯嗯，是有关的。",
+                     "Yeah, I'm checking the camera manual.", "Yep. I need the pinout."):
+            with self.subTest(text=text):
+                self.assertEqual(parse_focus_reply(text), "work_related")
+                self.assertIsNone(parse_focus_reply(text, allow_relative_answers=False))
+        for text in ("不是呀，我在看电影。", "不相关啊我只是休息一下", "没关系，我在追剧。", "嗯，这个不相关。",
+                     "Nope, just watching a film.", "No, it's a personal message."):
+            with self.subTest(text=text):
+                self.assertEqual(parse_focus_reply(text), "possibly_unrelated")
+                self.assertIsNone(parse_focus_reply(text, allow_relative_answers=False))
+
+    def test_explicit_project_relation_works_on_either_question(self):
+        for text in ("这 个 也 和 本 次 任 务 有 关 。", "跟我正在做的项目是相关的",
+                     "这个是用于我的工作的。", "我会用来做我的项目", "这是我当前任务的一部分",
+                     "Loopy, it ’ s part of this project.", "That's related to my current task.",
+                     "I’m using this for my project.", "It's for work.", "我在为我的项目查资料。"):
+            for relative in (True, False):
+                with self.subTest(text=text, relative=relative):
+                    self.assertEqual(parse_focus_reply(text, allow_relative_answers=relative), "work_related")
+        for text in ("不，这个也和本次工作没关系。", "和 我 的 任 务 不 相 关", "跟这次的项目没有什么关系",
+                     "这与我的工作完全无关", "It isn’t part of this project.", "This is unrelated to my project.",
+                     "It has nothing to do with my current task.", "No, it's not for my work."):
+            for relative in (True, False):
+                with self.subTest(text=text, relative=relative):
+                    self.assertEqual(parse_focus_reply(text, allow_relative_answers=relative), "possibly_unrelated")
+
+    def test_focus_reply_refuses_contradictions_echoes_and_incomplete_phrases(self):
+        for text in ("对啊，其实跟这次的项目无关。", "不是的，我是用于我的项目的", "这个和工作有关吗？",
+                     "不，这跟本次任务有关。", "对，这和我的工作没啥关系",
+                     "是 的 我 在", "是啊，因为", "我不知道和这个任务有没有关系", "不知道，和工作有关。",
+                     "我在看一个教程", "这是我的项目", "你是说和本次工作相关？", "Yes, because",
+                     "No idea.", "This might be part of my project.", "Is this part of your task too?",
+                     "Yeah, it's unrelated to this project.", "No, I’m using this for work.",
+                     "Yeah, actually, no.", "I don't know if it is work related.", "I’m looking at a video.",
+                     "I'm not using it for my project.", "I don't need this for work.", "嗯，我在看教程。"):
+            for relative in (True, False):
+                with self.subTest(text=text, relative=relative):
+                    self.assertIsNone(parse_focus_reply(text, allow_relative_answers=relative))
+
     def test_wrapper_uses_whispers_english_language_without_changing_voice_style(self):
         decoder = Mock()
         transcriber = LoopyTranscriber(decoder)
@@ -439,6 +534,16 @@ class LoopyVoiceTest(unittest.TestCase):
                 self.assertEqual(client.form.call_args.args, ('/api/phrase',))
                 self.assertEqual(client.form.call_args.kwargs['id'], 1)
                 self.assertEqual(client.form.call_args.kwargs['reply'], 1)
+
+    def test_late_wake_must_not_dismiss_alarm_or_play_yes(self):
+        from scripts.run_loopy import _wake_with_reply
+
+        state = {'alarm_active': True, 'audio': {'enabled': True}, 'task_revision': 7}
+        for already_open in (False, True):
+            client, log = Mock(), Mock()
+            self.assertFalse(_wake_with_reply(client, state, 'en-US', log, input_already_open=already_open))
+            self.assertEqual(client.mock_calls, [])
+            log.assert_called_once_with('wake_ignored', reason='alarm_active')
 
     def test_ambient_audio_does_not_open_another_voice_window(self):
         from scripts.run_loopy import _accept_recorded_text

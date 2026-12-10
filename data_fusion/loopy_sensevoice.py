@@ -11,8 +11,33 @@ from threading import Lock
 import time
 
 from data_collection.Camera.voice_local_transcription import (
-    SAMPLE_RATE, _LOCALES, _MIN_VAD_SECONDS, _canonical_duration, _segment_text,
+    MAX_LOCAL_AUDIO_SECONDS, SAMPLE_RATE, _LOCALES, _MIN_VAD_SECONDS, _canonical_duration, _segment_text,
 )
+
+
+def boost_quiet_pcm(pcm):
+    """Use one bounded gain for quiet float audio without reshaping syllables."""
+    import numpy as np
+
+    peak = float(np.max(np.abs(pcm)))
+    if not 0. < peak < .08:
+        return pcm
+    return pcm * min(8., .08 / peak)
+
+
+def detect_final_voice(detector, pcm):
+    """Return a final VAD decision and the audio its sample indexes refer to."""
+    import numpy as np
+
+    detected = detector(pcm)
+    # Trimming a recording can split a short word across different Silero
+    # frames than during capture. Retry once, shifted by half a 512-sample
+    # frame, without relaxing the speech threshold or extending listening.
+    shift = 256
+    if detected or not pcm.any() or len(pcm) + shift > MAX_LOCAL_AUDIO_SECONDS * SAMPLE_RATE:
+        return detected, pcm
+    shifted = np.pad(pcm, (shift, 0))
+    return detector(shifted), shifted
 
 
 class LoopySenseVoiceTranscriber:
@@ -70,8 +95,8 @@ class LoopySenseVoiceTranscriber:
         started = time.monotonic()
         quality = {"audio_duration_seconds": duration}
         try:
-            pcm = np.frombuffer(wav_bytes, dtype="<i2", offset=44).astype(np.float32) / 32768.
-            spans = self._speech_spans(pcm)
+            pcm = boost_quiet_pcm(np.frombuffer(wav_bytes, dtype="<i2", offset=44).astype(np.float32) / 32768.)
+            spans, pcm = detect_final_voice(self._speech_spans, pcm)
             vad_duration = sum(span["end"] - span["start"] for span in spans) / SAMPLE_RATE
             quality["vad_duration_seconds"] = vad_duration
             if vad_duration < _MIN_VAD_SECONDS:

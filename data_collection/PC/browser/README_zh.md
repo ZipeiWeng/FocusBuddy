@@ -22,7 +22,9 @@ py data_collection/PC/focusbuddy_pc_logger.py
 - Firefox：在 `about:debugging#/runtime/this-firefox` 加载 `extension_firefox/manifest.json`。临时附加组件可能在 Firefox 重启后被移除，长期使用需要签名包。
 - Safari：`extension_safari_source/` 是供 macOS Safari Web Extension 打包的源码，不能直接在 Windows 安装，尚未实机验证。
 
-此次合并 CSV 只改变 Python 输出，不要求重新加载已安装扩展。每个浏览器仍需开启自己的记录模式，推荐选择「仅记录当前网址和标题」。暂停、撤销权限、无痕窗口排除、敏感网站与自定义排除继续生效。即使旧扩展设置为自动正文模式，新 receiver 也不会将正文、H1、描述或网页摘录写入统一文件。
+升级 Chromium 扩展后，在 `chrome://extensions` 重新加载指向 `extension/` 的 FocusBuddy Browser Sensor，确认版本为 3.2.2。每个浏览器需开启自己的记录模式，推荐选择「仅记录当前网址和标题」。暂停、撤销权限、无痕窗口排除、敏感网站与自定义排除继续生效。即使旧扩展设置为自动正文模式，新 receiver 也不会将正文、H1、描述或网页摘录写入统一文件。
+
+接收器运行时，在普通 Chrome 窗口打开允许记录的网页并保持在前台 15 秒。检查同一网页是否约每 4.8 秒产生一次 `heartbeat` 元数据。Loopy 的浏览器证据有效期为 12 秒，每分钟一次的恢复闹钟无法单独维持连续判断。
 
 浏览器来源优先使用弹窗手动选择，其次通过 Firefox 身份 API、产品标记、Brave API 和 User-Agent Client Hints 自动识别。身份隐藏时保留 `chromium` 或 `other`，不猜成 Chrome；手动选择实际浏览器即可。
 
@@ -73,6 +75,6 @@ py data_collection/PC/build_activity_timeline.py
 
 重复导入不会新增相同事件，已有实时记录保留。以前生成的时段汇总先原字节备份至 `activityTimeline/backups/`，再改为逐事件记录。更早期的分浏览器旧目录整理工具 `migrate_browser_data.py` 仅供旧格式修复，正常采集不需要运行；不要运行 `browserOld/` 的归档程序。
 
-无记录时检查健康检查、扩展开关、前台窗口、敏感网站排除和浏览器来源。扩展当前为 3.2.1，可用「立即采集并检查连接」查看实际结果。终端显示域名、标签页标题、事件和写入状态，`text=0` 表示统一文件仅保存元信息。HTTP 409 表示统一文件表头异常，原件保留；HTTP 500 检查文件是否被 Excel 占用及目录权限。端口 8766 被占用时先停止旧 receiver。
+无记录时检查健康检查、扩展开关、前台窗口、敏感网站排除和浏览器来源。可用「立即采集并检查连接」查看实际结果。终端显示域名、标签页标题、事件和写入状态，`text=0` 表示统一文件仅保存元信息。HTTP 409 表示统一文件表头异常，原件保留；HTTP 500 检查文件是否被 Excel 占用及目录权限。端口 8766 被占用时先停止旧 receiver。
 
 `.gitignore` 排除数据、备份、活动 CSV 和视频。不要强制提交私人记录。自动测试命令见项目 README；测试使用临时合成数据，覆盖 PC 与浏览器共用文件、乱序、UTC 跨日、多进程并发、去重、历史备份和隐私字段。模拟测试不代表所有浏览器版本已实机验收。

@@ -60,6 +60,7 @@ class TouchInput {
   uint32_t feedbackSequence()const{return feedbackSeq_;}
   uint8_t feedbackSide()const{return feedbackSide_;}
   uint32_t feedbackAtMs()const{return feedbackAt_;}
+  void dismissAlarm(uint32_t now){alarmTouch_.dismiss(now);gesture_.reset();}
   bool configure(unsigned side,const TouchPattern &p){
     if(side>1 || p.address<8 || p.address>=0x78 || p.address==0x40 ||
        !p.length || p.length>16 || p.index>=p.length || !p.mask ||
@@ -116,12 +117,17 @@ class TouchInput {
       }
       wasDown_[side]=down;anyPressed=anyPressed||down;
     }
+    if(alarmTouch_.consumes(now,anyPressed)){
+      gesture_.reset();
+      return TouchEvent::None;
+    }
     if(cancelCurrent)gesture_.reset();
     // Unknown is never treated as UP. Unavailable eyes are independently
     // disarmed until release; confirmed contacts on a healthy eye still work.
     return gesture_.feed(anyPressed,anyUsable,now);
   }
  private:
+  AlarmTouch alarmTouch_;
   static constexpr uint16_t POLL_MS=10,ERROR_RETRY_MS=200;
   TwoWire *bus_[2]={nullptr,nullptr};
   TouchPattern profile_[2];

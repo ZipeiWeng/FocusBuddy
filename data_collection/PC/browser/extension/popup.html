@@ -11,8 +11,8 @@ textarea{height:52px;resize:vertical}label{display:block;font-size:12px;font-wei
 #message{white-space:pre-line}
 </style></head><body>
 <h2>FocusBuddy · 跨浏览器监测 v3</h2>
-<small>仅向本机 Python 接收器 (127.0.0.1:8766) 发送数据。</small>
-<small id="version">扩展版本：3.2.1</small>
+<small>扩展只连接本机接收器 (127.0.0.1:8766)。电脑端默认本地判断。</small>
+<small id="version">扩展版本：3.2.2</small>
 <div class="card"><div id="status">读取中…</div><p id="receiver">检测接收器中…</p>
 <button id="auto">一次授权 · 自动采集当前网页文字</button>
 <button id="metadata" class="alt">仅记录当前网址和标题</button>
@@ -27,5 +27,6 @@ textarea{height:52px;resize:vertical}label{display:block;font-size:12px;font-wei
 <textarea id="blocked" placeholder="e.g. university-portal.example.com"></textarea>
 <small>已默认排除常见邮箱、支付和账户页面；已知 AI 聊天页面只记录标题和服务名称，不读取聊天正文。</small></div>
 <div class="card"><strong>隐私</strong><p>仅处理当前活动标签页；排除隐身标签页。正文最多 600 字，不读取表单输入值、密码或视频帧，但正文仍可能含个人信息。请仅在自己授权的环境中开启。</p>
+<p>另行在电脑端开启云端复核后，Loopy 可能将任务、域名、标题及最多 300 字已授权正文交给 OpenAI 判断。关闭正文权限后，仍可复核标题。可在上方排除敏感网站。</p>
 <button id="revoke" class="warn">撤销网页文字读取权限</button></div>
 <script src="popup.js"></script></body></html>

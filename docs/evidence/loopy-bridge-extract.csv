@@ -1,0 +1,62 @@
+timestamp_utc,run,source_line,period,event,details
+2026-12-10T15:42:07.794317+00:00,A,365,before_last_commit,focus_relation_confirmed,
+2026-12-10T15:42:08.017594+00:00,A,366,before_last_commit,focus_activity_training,status=waiting_for_confirmed_sessions | sessions=1 | episodes=1
+2026-12-10T15:42:09.669065+00:00,A,368,before_last_commit,focus_warning_state,level=0
+2026-12-10T15:42:20.946880+00:00,A,374,before_last_commit,focus_warning_state,level=1
+2026-12-10T15:42:25.996888+00:00,A,380,before_last_commit,focus_warning_state,level=2
+2026-12-10T15:42:28.066681+00:00,A,385,before_last_commit,focus_warning_state,level=0
+2026-12-10T15:42:55.825544+00:00,A,407,before_last_commit,pc_wake,
+2026-12-10T15:43:00.344014+00:00,A,416,before_last_commit,focus_ended_by_voice,language=en-US
+2026-12-10T15:43:00.547540+00:00,A,417,before_last_commit,task_sync,mode=daily | has_task=True
+2026-12-10T15:50:32.580023+00:00,B,105,before_1600,transcript_accepted,language=zh-CN
+2026-12-10T15:50:32.785835+00:00,B,106,before_1600,task_sync,mode=focus | has_task=False
+2026-12-10T15:50:38.104801+00:00,B,113,before_1600,transcript_accepted,language=en-US
+2026-12-10T15:50:38.363721+00:00,B,114,before_1600,task_sync,mode=focus | has_task=True
+2026-12-10T15:50:38.400036+00:00,B,115,before_1600,focus_demo_enabled,gentle_seconds=5 | firm_after_seconds=5
+2026-12-10T15:50:38.846738+00:00,B,118,before_1600,focus_warning_state,level=0
+2026-12-10T15:51:21.018270+00:00,B,150,before_1600,focus_question_queued,stage=activity
+2026-12-10T15:51:33.379972+00:00,B,160,before_1600,focus_activity_recorded,
+2026-12-10T15:52:01.375159+00:00,B,176,before_1600,pc_wake,
+2026-12-10T15:52:06.308440+00:00,B,185,before_1600,focus_ended_by_voice,language=zh-CN
+2026-12-10T15:52:06.494251+00:00,B,186,before_1600,task_sync,mode=daily | has_task=True
+2026-12-10T15:52:10.112570+00:00,B,192,before_1600,asr_unusable,
+2026-12-10T15:53:00.864366+00:00,B,200,before_1600,pc_wake,
+2026-12-10T15:53:06.042081+00:00,B,207,before_1600,transcript_accepted,language=en-US
+2026-12-10T15:53:06.348937+00:00,B,210,before_1600,chat_turn_submitted,turn_revision=29
+2026-12-10T15:53:09.151122+00:00,B,211,before_1600,asr_unusable,
+2026-12-10T15:53:13.956483+00:00,B,213,before_1600,chat_audio_queued,turn_revision=29
+2026-12-10T15:53:14.209784+00:00,B,215,before_1600,chat_reply_started,turn_revision=29
+2026-12-10T15:53:19.747331+00:00,B,217,before_1600,chat_turn_completed,
+2026-12-10T15:53:31.672786+00:00,B,221,before_1600,asr_unusable,
+2026-12-10T15:53:37.556939+00:00,B,227,before_1600,transcript_accepted,language=en-US
+2026-12-10T15:53:37.872776+00:00,B,230,before_1600,chat_turn_submitted,turn_revision=33
+2026-12-10T15:53:40.628787+00:00,B,232,before_1600,chat_audio_queued,turn_revision=33
+2026-12-10T15:53:40.840849+00:00,B,234,before_1600,chat_reply_started,turn_revision=33
+2026-12-10T15:53:43.111686+00:00,B,236,before_1600,chat_turn_completed,
+2026-12-10T15:53:48.820637+00:00,B,239,before_1600,transcript_accepted,language=en-US
+2026-12-10T15:53:49.031488+00:00,B,240,before_1600,task_sync,mode=focus | has_task=False
+2026-12-10T15:53:53.510023+00:00,B,247,before_1600,transcript_accepted,language=en-US
+2026-12-10T15:53:53.732185+00:00,B,248,before_1600,task_sync,mode=focus | has_task=True
+2026-12-10T15:53:53.764255+00:00,B,249,before_1600,focus_demo_enabled,gentle_seconds=5 | firm_after_seconds=5
+2026-12-10T15:53:54.221776+00:00,B,252,before_1600,focus_warning_state,level=0
+2026-12-10T15:54:12.800636+00:00,B,268,before_1600,focus_question_queued,stage=activity
+2026-12-10T15:55:16.907954+00:00,B,311,before_1600,focus_question_queued,stage=activity
+2026-12-10T15:56:16.894604+00:00,B,352,before_1600,focus_question_queued,stage=activity
+2026-12-10T15:56:24.501891+00:00,B,360,before_1600,focus_activity_recorded,
+2026-12-10T15:56:39.956829+00:00,B,371,before_1600,focus_question_queued,stage=relation
+2026-12-10T15:56:52.382511+00:00,B,382,before_1600,focus_relation_unresolved,
+2026-12-10T15:57:30.632595+00:00,B,410,before_1600,pc_wake,
+2026-12-10T15:57:34.252734+00:00,B,419,before_1600,transcript_accepted,language=zh-CN
+2026-12-10T15:57:52.238917+00:00,B,433,before_1600,focus_question_queued,stage=activity
+2026-12-10T15:57:57.005815+00:00,B,439,before_1600,asr_unusable,
+2026-12-10T15:59:04.078544+00:00,B,479,before_1600,focus_question_queued,stage=activity
+2026-12-10T15:59:13.276361+00:00,B,487,before_1600,focus_activity_recorded,
+2026-12-10T15:59:29.408508+00:00,B,497,before_1600,pc_wake,
+2026-12-10T15:59:34.159336+00:00,B,508,before_1600,transcript_accepted,language=en-US
+2026-12-10T15:59:34.351229+00:00,B,509,before_1600,chat_turn_submitted,turn_revision=44
+2026-12-10T15:59:44.176212+00:00,B,517,before_1600,chat_audio_queued,turn_revision=44
+2026-12-10T15:59:44.495841+00:00,B,520,before_1600,chat_reply_started,turn_revision=44
+2026-12-10T15:59:50.467912+00:00,B,525,before_1600,chat_turn_completed,
+2026-12-10T16:08:07.305411+00:00,B,862,after_1600,focus_ended_by_voice,language=zh-CN
+2026-12-10T16:08:07.473915+00:00,B,863,after_1600,task_sync,mode=daily | has_task=True
+2026-12-10T16:10:59.011439+00:00,B,882,after_1600,bridge_closed,

@@ -60,10 +60,12 @@ def interruption_text(decoded, reply_text):
             return None
     command = unicodedata.normalize("NFKC", text)
     unquoted = command.strip(_QUOTATION_MARKS + " ,.:!?;，。！？，：；、")
-    if is_conversation_end(command) or is_conversation_end(unquoted):
-        if any(mark in command for mark in _QUOTATION_MARKS):
-            return None
+    if is_conversation_end(command):
+        # Apostrophes inside contractions such as "I wasn't talking to you"
+        # belong to the command. The intent matcher rejects quoted commands.
         return text if logprob >= -.45 else None
+    if is_conversation_end(unquoted):
+        return None
     if candidate in _SHORT_INTERRUPTIONS:
         return text if logprob >= -.45 else None
     novel = sum(part not in reply for part in candidate)
@@ -136,6 +138,7 @@ class PCBargeInListener:
         self._finished = Event()
         self._context = None
         self._pending = None
+        self._tail_until = None
         self._worker = None
 
     def start(self):
@@ -152,12 +155,21 @@ class PCBargeInListener:
                 return
             self._context = (token, reply_text, _pcm(reply_wav))
             self._pending = None
+            self._tail_until = None
             self._armed.set()
+
+    def playback_finished(self):
+        """Release the mic now, but let an already captured exit finish decoding."""
+        with self._lock:
+            self._armed.clear()
+            if self._context is not None and self._tail_until is None:
+                self._tail_until = time.monotonic() + 1.5
 
     def disarm(self):
         with self._lock:
             self._context = None
             self._pending = None
+            self._tail_until = None
             self._armed.clear()
 
     def poll(self):
@@ -165,6 +177,10 @@ class PCBargeInListener:
             pending, self._pending = self._pending, None
             if pending is None or time.monotonic() - pending["decoded_at"] >= 3:
                 return None
+            if self._tail_until is not None:
+                if time.monotonic() > self._tail_until or not is_conversation_end(pending["text"]):
+                    return None
+                return dict(pending, after_playback=True)
             return pending
 
     def close(self):
@@ -187,7 +203,7 @@ class PCBargeInListener:
             if context is None or not self._microphone_lock.acquire(timeout=.15):
                 continue
             try:
-                if not self._current(context):
+                if not self._armed.is_set() or not self._current(context):
                     continue
                 # Bound the first listening clip so a long interruption may
                 # stop playback before the user reaches the end of a sentence.
@@ -195,7 +211,7 @@ class PCBargeInListener:
                                silence_after_seconds=.36, energy_threshold=.015, ready_tone=False,
                                device=self._device, local_only=True)
                 if self._capture is None:
-                    sample = capture_local_pc(lambda: self._current(context), **options)
+                    sample = capture_local_pc(lambda: self._armed.is_set() and self._current(context), **options)
                 else:
                     sample = self._capture(**options)
             except (OSError, ValueError, TypeError):

@@ -2,6 +2,23 @@
 #include <stdint.h>
 namespace Loopy {
 enum class TouchEvent:uint8_t {None,Single,Double};
+// A ringing alarm owns the entire touch sequence, starting at first contact.
+// A held finger, bounce or second tap must be released and quiet before
+// another double tap can mean "listen". Other wake sources are unaffected.
+class AlarmTouch {
+ public:
+  static constexpr uint32_t QUIET_MS=700;
+  void dismiss(uint32_t now){muted_=true;lastContact_=now;}
+  bool consumes(uint32_t now,bool pressed){
+    if(!muted_)return false;
+    if(uint32_t(now-lastContact_)>=QUIET_MS)muted_=false;
+    else if(pressed)lastContact_=now;
+    return muted_;
+  }
+ private:
+  bool muted_=false;
+  uint32_t lastContact_=0;
+};
 // One logical surface across both eyes. A valid IT7259 DOWN has already passed
 // the controller's contact qualification: acknowledge it without an extra
 // press debounce. Release uses a short debounce. A single is committed only

@@ -80,3 +80,5 @@ runs/
 **/budget_openai.sqlite3*
 **/camera_verification_v1_*.csv
 **/verification_training_export*/
+
+*.pt

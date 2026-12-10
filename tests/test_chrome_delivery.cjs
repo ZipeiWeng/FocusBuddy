@@ -4,10 +4,11 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const browserRoot = path.join(__dirname, '../data_collection/PC/browser');
+const versionFor = variant => variant === 'extension' ? '3.2.2' : '3.2.1';
 
 function load(variant, options = {}) {
   const state = {enabled: false, autoText: false, focused: true, alarmExists: true,
-    version: '3.2.1', httpStatus: 200, receipt: {ok: true, saved: true}, ...options};
+    version: versionFor(variant), httpStatus: 200, receipt: {ok: true, saved: true}, ...options};
   const tab = {id: 11, windowId: 1, active: true, incognito: false,
     url: options.url || 'https://chatgpt.com/c/private-id?secret=private#private', title: 'Synthetic conversation title'};
   const calls = {fetch: [], scripts: [], alarmGet: 0, alarmCreate: 0, query: 0};
@@ -42,9 +43,9 @@ function load(variant, options = {}) {
     [variant === 'extension' ? 'chrome' : 'browser']: api,
     console: {warn() {}},
     setTimeout: (callback, delay) => {
-      if (delay === 4800) {
+      if (delay === 4800 || delay === 250) {
         const id = Symbol('fast heartbeat');
-        fastTimers.set(id, callback);
+        fastTimers.set(id, {callback, delay});
         return id;
       }
       assert.equal(delay, 5000);
@@ -65,12 +66,14 @@ function load(variant, options = {}) {
   });
   const filename = path.join(browserRoot, variant, 'background.js');
   vm.runInContext(fs.readFileSync(filename, 'utf8'), context, {filename});
-  async function nextHeartbeat() {
+  async function nextHeartbeat(expectedDelay = 4800) {
     assert.equal(fastTimers.size, 1, 'Exactly one fast heartbeat is scheduled');
-    const [[id, callback]] = fastTimers;
+    const [[id, {callback, delay}]] = fastTimers;
+    assert.equal(delay, expectedDelay);
     fastTimers.delete(id);
-    state.clock = Clock.now() + 4800;
+    state.clock = Clock.now() + delay;
     callback();
+    if (delay === 250) return new Promise(resolve => setImmediate(resolve));
     return vm.runInContext('heartbeatInFlight', context);
   }
   return {context, state, tab, calls, listeners, api, fastTimers, nextHeartbeat, ready: vm.runInContext('workerReady', context)};
@@ -126,26 +129,131 @@ async function fastChromeHeartbeat() {
   assert.equal(worker.calls.fetch.length, beforePause);
 }
 
+async function recoverChromeHeartbeat() {
+  const worker = load('extension', {enabled:true, clock:1700000000000, url:'https://example.com/work'});
+  await worker.ready;
+  worker.state.noTabs = true;
+  assert.equal((await worker.nextHeartbeat()).reason, 'no_tab');
+  worker.state.noTabs = false;
+  assert.equal((await worker.nextHeartbeat()).reason, 'recorded');
+  assert.equal(worker.calls.fetch.length, 2, 'Recover in under 12 s after a transient tab lookup failure');
+
+  worker.state.noTabs = true;
+  await worker.nextHeartbeat();
+  await worker.nextHeartbeat();
+  assert.equal(worker.fastTimers.size, 0, 'Do not poll forever when no tab exists');
+
+  worker.state.noTabs = false;
+  worker.state.extraBlocked = 'example.com';
+  worker.listeners.storage({extraBlocked:{newValue:worker.state.extraBlocked}}, 'local');
+  assert.equal((await worker.nextHeartbeat()).reason, 'blocked');
+  assert.equal(worker.calls.fetch.length, 2);
+  assert.equal(worker.fastTimers.size, 0);
+  worker.state.extraBlocked = '';
+  worker.listeners.storage({extraBlocked:{newValue:''}}, 'local');
+  assert.equal((await worker.nextHeartbeat()).reason, 'recorded');
+
+  worker.state.enabled = false;
+  worker.listeners.storage({enabled:{newValue:false}, extraBlocked:{newValue:''}}, 'local');
+  assert.equal(worker.fastTimers.size, 0, 'Pausing always wins over settings changes');
+}
+
+async function chromeForegroundChanges() {
+  const w = load('extension', {enabled:true, clock:1700000000000, url:'https://example.org/one'});
+  await w.ready;
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  async function activate(id, path) {
+    w.state.clock += 250;
+    Object.assign(w.tab, {id, url:'https://example.org/' + path, title:'Shared title'});
+    w.listeners.activated({tabId:id});
+    await flush();
+  }
+  await activate(11, 'one');
+  await activate(12, 'two');
+  await activate(11, 'one');
+  assert.deepEqual(w.calls.fetch.slice(1).map(c => [c.payload.event_type, c.payload.path]),
+    [['activated', '/one'], ['activated', '/two'], ['activated', '/one']],
+    'A rapid return to an earlier tab is a new foreground event, even if both pages have the same title');
+  assert.equal((await w.context.captureTab(11, 'updated')).reason, 'duplicate');
+  w.listeners.focused(-1);
+  w.state.focused = false;
+  w.listeners.focused(1); // Win32 focus state may settle after this notification.
+  await flush();
+  assert.equal(w.calls.fetch.length, 4, 'Do not sample a background tab');
+  w.state.focused = true;
+  await w.nextHeartbeat(250);
+  assert.equal(w.calls.fetch.length, 5, 'Recover foreground evidence without waiting for the minute alarm');
+  w.listeners.focused(-1);
+  w.listeners.focused(1);
+  await flush();
+  assert.equal(w.calls.fetch.at(-1).payload.event_type, 'window_focused');
+  w.state.autoText = true;
+  w.state.afterScript = (_, tab) => {tab.title = 'A new page on the same domain';};
+  const before = w.calls.fetch.length;
+  await w.context.captureCurrent('updated');
+  assert.equal(w.calls.fetch.length, before, 'Never pair a previous title with text from a different page');
+  w.state.afterScript = undefined;
+  assert.equal((await w.context.captureCurrent('updated')).reason, 'recorded');
+  assert.equal(w.calls.fetch.at(-1).payload.page_title, w.tab.title);
+
+  w.listeners.focused(-1);
+  w.state.focused = false;
+  w.listeners.focused(1);
+  await flush();
+  await w.nextHeartbeat(250);
+  assert.equal(w.fastTimers.size, 0, 'A window that never gains focus is not polled continuously');
+  w.listeners.focused(1);
+  await flush();
+  w.listeners.focused(-1);
+  assert.equal(w.fastTimers.size, 0, 'Losing focus must cancel delayed checks');
+}
+
+async function privateChromePages() {
+  const w = load('extension');
+  await w.ready;
+  Object.assign(w.state, {enabled:true, autoText:true});
+  for (const url of ['https://mail.google.com./', 'https://sub.copilot.microsoft.com/',
+                     'https://mail.example.com/', 'https://example.org/l%6Fgin',
+                     'https://portal.internal/notes', 'http://127.0.0.1/session',
+                     'https://example.org/account/settings', 'https://example.org/bill%69ng']) {
+    w.tab.url = url;
+    await w.context.captureCurrent('manual');
+    assert.equal(w.calls.scripts.length, 0, 'A restricted page must never receive a text reader');
+  }
+  for (const host of ['chat.mistral.ai', 'copilot.microsoft.com']) {
+    w.tab.url = 'https://' + host + '/conversation/secret-id';
+    await w.context.captureCurrent('manual');
+    assert.equal(w.calls.fetch.at(-1).payload.url, 'https://' + host + '/');
+    assert.equal(w.calls.scripts.length, 0);
+  }
+  assert(w.calls.fetch.every(({payload}) => payload.content_allowed === false));
+}
+
 async function popupTest(variant, namespaceMode) {
   const elements = new Map();
   for (const id of ['message','version','status','browserLabel','blocked','receiver','capture','auto','metadata','pause','revoke']) {
     elements.set(id, {textContent: '', value: '', listeners: {}, addEventListener(name, callback) {this.listeners[name] = callback;}});
   }
   const settings = {enabled: false, autoText: false, browserLabel: 'auto', extraBlocked: ''};
-  const state = {result: {ok: false, saved: false, reason: 'paused', message: '当前浏览器的监测已暂停。', client_version: '3.2.1'}, messages: 0};
-  const extensionApi = {runtime: {getManifest: () => ({version: '3.2.1'}), sendMessage: async () => {state.messages++; return state.result;}},
+  const version = versionFor(variant);
+  const state = {result: {ok: false, saved: false, reason: 'paused', message: '当前浏览器的监测已暂停。', client_version: version}, messages: 0};
+  const extensionApi = {runtime: {getManifest: () => ({version}), sendMessage: async () => {state.messages++; return state.result;}},
       storage: {local: {get: async () => ({...settings}), set: async updates => Object.assign(settings, updates)}},
       permissions: {contains: async () => false, request: async () => false, remove: async () => {}}};
   const namedBrowserElement = {tagName: 'SELECT', value: 'auto'};
   const namespaces = namespaceMode === 'browser-api' ? {browser: extensionApi} :
     namespaceMode === 'no-api' ? {browser: namedBrowserElement} : {browser: namedBrowserElement, chrome: extensionApi};
+  const resets = [];
   const context = vm.createContext({document: {getElementById: id => elements.get(id)}, ...namespaces,
-    fetch: async () => ({ok: true}),
+    fetch: async (url, options) => {
+      if (options) resets.push({url, options});
+      return {ok: true};
+    },
   });
   const filename = path.join(browserRoot, variant, 'popup.js');
   vm.runInContext(fs.readFileSync(filename, 'utf8'), context, {filename});
   await new Promise(resolve => setImmediate(resolve));
-  assert(elements.get('version').textContent.includes('3.2.1'));
+  assert(elements.get('version').textContent.includes(version));
   if(namespaceMode === 'no-api') {
     assert(elements.get('status').textContent.includes('API 不可用'), 'Unavailable APIs show a recoverable status rather than a blank popup');
     for(const id of ['capture','auto','metadata','pause','revoke','browserLabel','blocked']) {
@@ -164,11 +272,25 @@ async function popupTest(variant, namespaceMode) {
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(settings.enabled, false, 'Diagnostic button must not enable monitoring');
   assert(elements.get('message').textContent.includes('已暂停'));
-  state.result = {ok: false, saved: false, reason: 'receiverfailed', message: '接收器返回 HTTP 409；需要迁移。', client_version: '3.2.1'};
+  state.result = {ok: false, saved: false, reason: 'receiverfailed', message: '接收器返回 HTTP 409；需要迁移。', client_version: version};
   await elements.get('metadata').listeners.click();
   assert.equal(settings.enabled, true);
   assert.equal(settings.autoText, false);
   assert(elements.get('message').textContent.includes('HTTP 409'), 'Mode buttons show the actual receiver result');
+  const messages = state.messages;
+  settings.autoText = true;
+  await elements.get('revoke').listeners.click();
+  assert.equal(settings.autoText, false);
+  await elements.get('pause').listeners.click();
+  assert.equal(settings.enabled, false);
+  assert.equal(state.messages, messages, 'Revoking and pausing must not capture the tab');
+  assert.equal(resets.length, 3, 'Metadata, revoke and pause each invalidate optional text');
+  for (const {url, options} of resets) {
+    assert.equal(url, 'http://127.0.0.1:8766/focus-content-reset');
+    assert.equal(options.method, 'POST');
+    assert.equal(options.headers['X-FocusBuddy-Source'], 'browser-extension-v1');
+    assert.deepEqual(JSON.parse(options.body), {source:'browser_extension'});
+  }
   state.result = {message: 'Old worker', client_version: '3.0.0'};
   await context.captureNow();
   if(variant !== 'extension_firefox') assert(elements.get('message').textContent.includes('后台版本与弹窗不一致'));
@@ -179,6 +301,9 @@ async function popupTest(variant, namespaceMode) {
 
 (async () => {
   await fastChromeHeartbeat();
+  await recoverChromeHeartbeat();
+  await chromeForegroundChanges();
+  await privateChromePages();
   for (const variant of ['extension', 'extension_safari_source']) {
     const paused = load(variant);
     assert.equal((await paused.ready).reason, 'paused');
@@ -196,7 +321,7 @@ async function popupTest(variant, namespaceMode) {
     assert.equal(startup.calls.fetch[0].payload.url, 'https://chatgpt.com/');
     assert.equal(startup.calls.fetch[0].payload.content_allowed, false);
     assert.equal(startup.calls.scripts.length, 0, 'ChatGPT startup never reads chat content');
-    assert.equal(startup.calls.fetch[0].payload.client_version, '3.2.1');
+    assert.equal(startup.calls.fetch[0].payload.client_version, versionFor(variant));
 
     const test = load(variant);
     await test.ready;
@@ -208,7 +333,7 @@ async function popupTest(variant, namespaceMode) {
     const result = await pending;
     assert.equal(result.reason, 'recorded');
     assert.equal(result.saved, true);
-    assert.equal(result.client_version, '3.2.1');
+    assert.equal(result.client_version, versionFor(variant));
     assert.equal(result.ok, true);
     for (const sender of [undefined, {id: 'other', url: test.api.runtime.getURL('popup.html')},
       {id: test.api.runtime.id, url: 'https://chatgpt.com/'}]) {
@@ -236,7 +361,7 @@ async function popupTest(variant, namespaceMode) {
       const outcome = await branch.context.captureCurrent('manual');
       assert.equal(outcome.reason, expected);
       assert.equal(outcome.saved, false);
-      assert.equal(outcome.client_version, '3.2.1');
+      assert.equal(outcome.client_version, versionFor(variant));
       if (settings.httpStatus) assert(outcome.message.includes(String(settings.httpStatus)));
     }
 
@@ -265,7 +390,7 @@ async function popupTest(variant, namespaceMode) {
     const newVersion = load(variant, {version: '3.9.1'});
     assert.equal((await newVersion.ready).client_version, '3.9.1', 'Version is derived from the loaded manifest');
     const manifest = JSON.parse(fs.readFileSync(path.join(browserRoot, variant, 'manifest.json')));
-    assert.equal(manifest.version, '3.2.1');
+    assert.equal(manifest.version, versionFor(variant));
     assert.deepEqual(manifest.permissions, ['tabs','storage','scripting','alarms']);
     assert.deepEqual(manifest.host_permissions, ['http://127.0.0.1:8766/*']);
     const html = fs.readFileSync(path.join(browserRoot, variant, 'popup.html'), 'utf8');
@@ -276,7 +401,8 @@ async function popupTest(variant, namespaceMode) {
     const html = fs.readFileSync(path.join(browserRoot, variant, 'popup.html'), 'utf8');
     assert(html.includes('id="browserLabel"') && !html.includes('id="browser"'), 'DOM ids must not collide with browser API globals');
     assert(html.includes('for="browserLabel"'));
-    assert.equal(JSON.parse(fs.readFileSync(path.join(browserRoot, variant, 'manifest.json'))).version, '3.2.1');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(browserRoot, variant, 'manifest.json'))).version,
+      versionFor(variant));
   }
   console.log('PASS: Chromium fast metadata refresh, Chromium/Safari delivery/lifecycle and all three popup API namespaces.');
 })().catch(error => {console.error(error); process.exitCode = 1;});

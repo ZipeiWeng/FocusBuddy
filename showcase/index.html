@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Loopy · A robot study buddy</title>
+  <meta name="description" content="Meet Loopy, a cardboard desk robot that uses the task you choose to decide when to give you a nudge. Designed by Zipei Weng.">
+  <link rel="stylesheet" href="style.css">
+  <script src="player.js" defer></script>
+</head>
+<body>
+<header class="wrap">
+  <a class="logo" href="#film" aria-label="Loopy home">L<span></span><span></span>py</a>
+  <nav aria-label="Main"><a href="#chapters">Demo</a><a href="#session">Interaction</a><a href="#design">System design</a></nav>
+</header>
+<main>
+  <section id="film" class="wrap opening">
+    <div class="intro">
+      <p class="tag"><span class="led"></span> A robot study buddy</p>
+      <h1>Meet <em>Loopy.</em></h1>
+      <p class="summary">Tell Loopy what you’re working on. If you drift off task, this little desk robot gives you a look. Then a nudge.</p>
+      <div class="actions"><button id="play" type="button"><span class="playIcon" aria-hidden="true"></span><span id="action">Play the film</span></button><span class="time">04:39</span></div>
+    </div>
+    <figure>
+      <video controls preload="none" poster="loopy.jpg" src="Loopy.mp4" id="movie" playsinline aria-label="Loopy film with original dialogue and English captions"><a href="Loopy.mp4">Open the film</a></video>
+      <figcaption><span id="scene" aria-live="polite">English captions · Original dialogue</span><a href="Loopy.mp4" download>Download MP4 <span aria-hidden="true">↓</span></a></figcaption>
+      <p role="alert" id="error" hidden>Playback didn’t start. Use the controls above or <a href="Loopy.mp4">open the film directly</a>.</p>
+    </figure>
+  </section>
+  <section id="chapters" class="wrap">
+    <h2 class="tag">Jump to a scene</h2>
+    <div class="chapters">
+      <a href="Loopy.mp4#t=0" data-at="0"><time>00:00</time>Why Loopy?</a>
+      <a href="Loopy.mp4#t=77" data-at="77"><time>01:17</time>Waking up</a>
+      <a href="Loopy.mp4#t=110" data-at="110"><time>01:50</time>Set a goal</a>
+      <a href="Loopy.mp4#t=129" data-at="129"><time>02:09</time>First warning</a>
+      <a href="Loopy.mp4#t=165" data-at="165"><time>02:45</time>False alarm?</a>
+      <a href="Loopy.mp4#t=197" data-at="197"><time>03:17</time>Phone down</a>
+      <a href="Loopy.mp4#t=218" data-at="218"><time>03:38</time>Break timer</a>
+      <a href="Loopy.mp4#t=261" data-at="261"><time>04:21</time>Two languages</a>
+    </div>
+  </section>
+  <div class="paper">
+    <section class="wrap story">
+      <div>
+        <p class="tag">The idea</p>
+        <h2>I went looking for fonts.<br>I found chicken wings.</h2>
+      </div>
+      <div>
+        <p>I picked up my phone to find a design reference. A few swipes later, I was watching a video about chicken wings. Both were on RedNote. Blocking the app would have cost me my references too.</p>
+        <p>So I built a study buddy that starts with a question. <strong>What are you working on?</strong></p>
+      </div>
+    </section>
+  </div>
+  <section class="wrap session" id="session">
+    <p class="tag">Interaction</p>
+    <h2>A session at my desk</h2>
+    <div class="steps">
+      <div><span>01</span><h3>Say hello</h3><p>Loopy opens its eyes when I return to my desk. I can say “Loopy” or double-tap the eyes to start talking. I get about ten seconds after a reply to keep going, in English or Mandarin.</p></div>
+      <div><span>02</span><h3>Pick a task</h3><p>“Start focus mode.” Loopy asks for a goal and pauses casual chat. In the demo, I’m writing a report. Reading code might be part of that. Watching Netflix probably isn’t.</p></div>
+      <div><span>03</span><h3>Catch a detour</h3><p>First comes a silent squint. In this demo, five seconds off task prompt a gentle warning. Five more bring a wave and a firm “Go to work!” Returning to the task stops the reminder.</p></div>
+      <div><span>04</span><h3>Have the last word</h3><p>If Loopy gets it wrong, I can speak up right after a warning. It can save the correction for review. I can also end the session by voice and ask for a break timer.</p></div>
+    </div>
+  </section>
+  <div class="dark">
+    <section id="design" class="wrap design">
+      <div><p class="tag">System design</p><h2>One open app.<br>Two different stories.</h2>
+        <p>My phone can stay on the same screen while I put it down and go back to work. FocusBuddy on my laptop matches four sources by time and compares the activity with my goal.</p>
+        <a class="jump" href="Loopy.mp4#t=197" data-at="197">Watch the phone test <span aria-hidden="true">↗</span></a>
+      </div>
+      <dl>
+        <dt>Desktop</dt><dd>The active window and recent mouse or keyboard activity help identify what I’m using.</dd>
+        <dt>Browser</dt><dd>The active tab, page title and site add context when the browser is in front.</dd>
+        <dt>Phone</dt><dd>iPhone Shortcuts reports app changes and lock state. Loopy can’t read individual posts.</dd>
+        <dt>Camera</dt><dd>YOLO26m detects objects. MediaPipe Pose helps estimate whether a phone is near my wrist. Hidden hands can leave that uncertain.</dd>
+      </dl>
+    </section>
+    <section class="wrap signal">
+      <h3>From screen to desk</h3>
+      <p>The Wi-Fi camera streams to the laptop. The laptop sends commands over the local network to the ESP32-S3 in Loopy. The robot responds with its eyes, voice and arm. Double-tapping an eye starts the same conversation as calling Loopy’s name.</p>
+      <p>For apps like RedNote, this prototype allows two minutes of continuous use while computer work is idle. That still leaves room for mistakes. A missed wrist or app change can interrupt a reminder.</p>
+    </section>
+  </div>
+</main>
+<footer class="wrap">
+  <div><strong>Loopy</strong> · Built and filmed by Zipei Weng<br>Sensing and Internet of Things · Imperial College London</div>
+  <details>
+    <summary>Film credits</summary>
+    <p>Music by <a href="https://incompetech.com/">Kevin MacLeod</a> under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Excerpts of <i>Monkeys Spinning Monkeys</i>, <i>Local Forecast – Elevator</i> and <i>Bossa Antigua</i> were trimmed, mixed, faded and synchronised to the footage.</p>
+    <p>The film keeps the live dialogue. Loopy’s sleep sound was mixed in during editing. The film cuts between camera angles, so the edits do not measure response latency.</p>
+    <p>Sound effects from <a href="https://opengameart.org/content/ticking-clock">bart</a>, <a href="https://opengameart.org/content/clock-wind-sounds">BMacZero</a> and <a href="https://opengameart.org/content/click">qubodup</a> under <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a>. Typeface <a href="Outfit-OFL.txt">Outfit, SIL OFL 1.1</a>.</p>
+  </details>
+</footer>
+</body>
+</html>

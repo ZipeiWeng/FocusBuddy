@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
 import audioop
+import re
 import time
 import wave
 
@@ -20,6 +21,35 @@ _MAX_OUTPUT = 96
 _MAX_INPUT = 2048
 _VOICE_PROFILES = {"en-US": "cosyvoice-native", "zh-CN": "c-bright"}
 _TURN_TEXT_LIMIT = 300
+
+# The chat model has no ability to create or acknowledge a device reminder.
+_ALARM_PROMISE = re.compile(
+    r"(?:我会|我将|我到时|我到点|到时|到点|好的|没问题|放心|记住了|记下了).{0,28}(?:提醒你|叫你|叫醒你|通知你|闹钟)"
+    r"|(?:已|帮你|为你).{0,12}(?:设好|设置|安排|定好).{0,20}(?:提醒|闹钟|计时)"
+    r"|(?:闹钟|提醒|计时器|倒计时).{0,8}(?:设置好了|已设置|已设好|已定好|已安排|已开启|已?开始|已?启动)"
+    r"|(?:我(?:现在|这就|马上|会|来|帮你|给你)*|已经|已)(?:帮你|为你|给你)?(?:设置|设好|定好|开启|开始|启动)"
+    r".{0,20}(?:提醒|闹钟|计时|倒数)"
+    r"|\b(?:i(?:'ll| will| shall).{0,35}(?:remind|wake|notify|alert) you|"
+    r"(?:i(?:'ll| will| shall| am|'m)|let me) (?:just )?(?:set(?:ting)?|start(?:ing)?|creat(?:e|ing)|schedul(?:e|ing))"
+    r" .{0,28}\b(?:alarm|timer|reminder|countdown)|"
+    r"i(?:'ve| have)? (?:set|scheduled|created).{0,24}(?:alarm|timer|reminder)|"
+    r"(?:alarm|timer|reminder|countdown)(?:[' ]s| is| has been| has)? (?:all )?(?:set|scheduled|created|started|running))\b", re.I)
+
+
+_SCHEDULING_WORDS = re.compile(
+    r"闹钟|闹铃|提醒|计时|倒数|定时|分钟|秒|点钟|\b(?:alarm|timer|countdown|count (?:from|down)|remind|minutes?|seconds?)\b", re.I)
+_VAGUE_PROMISE = re.compile(
+    r"(?:我(?:这就|马上|会|来|现在)?(?:帮你|给你)?|已经|已)(?:设置|设好|定好|开始|启动)(?:了|好)?[。！!，, ]*$"
+    r"|\b(?:i(?:'ll| will| shall| am|'m)|let me) (?:just )?(?:set(?:ting)?|start(?:ing)?|schedule) "
+    r"(?:it|that)(?: up)?(?: for you)?[.! ]*$", re.I)
+
+
+def _checked_chat_answer(answer, zh, utterance):
+    reply = answer.replace("’", "'")
+    if _ALARM_PROMISE.search(reply) or (_SCHEDULING_WORDS.search(utterance) and _VAGUE_PROMISE.search(reply)):
+        return ("还没设置。请说「设个闹钟」或「倒计时五秒」。" if zh else
+                "Nothing's been set. Say 'set an alarm' or 'count down from five'.")
+    return answer
 
 
 @dataclass(frozen=True)
@@ -99,9 +129,11 @@ def robot_wav(audio):
 
 
 class DailyDialogue:
-    def __init__(self, *, language, transport=None, max_usd="0", voice_factory=None, keep_bilingual_voices=False):
+    def __init__(self, *, language, transport=None, max_usd="0", voice_factory=None, keep_bilingual_voices=False,
+                 local_chat=None):
         self.language = language
         self.transport = transport
+        self.local_chat = local_chat
         self.voice_factory = voice_factory
         self.worker = None
         self.worker_language = None
@@ -124,15 +156,30 @@ class DailyDialogue:
         self.last_text_source = None
 
     def response(self, utterance, language=None, *, remember=True):
-        zh = (language or self.language) == "zh-CN"
-        local = "我在呢。你想聊点什么？" if zh else "I'm here. What shall we chat about?"
+        language = language or self.language
+        zh = language == "zh-CN"
+        def offline(reason, default):
+            self.last_text_source = reason
+            if self.local_chat is None:
+                return default
+            try:
+                text = self.local_chat(utterance[:_TURN_TEXT_LIMIT], language, self.history[-4:])
+            except (OSError, ValueError, RuntimeError, TimeoutError):
+                text = ''
+            if not text:
+                return default
+            self.last_text_source = 'local_model'
+            answer = _checked_chat_answer(text, zh, utterance)[:70 if zh else 160]
+            if remember:
+                self.remember_turn(utterance, answer)
+            return answer
+
+        local = ("这次没能生成回答，换个说法试试？" if zh else "I couldn't answer that. Could you rephrase it?")
         if self.transport is None:
-            self.last_text_source = 'local'
-            return local
+            return offline('local', local)
         reserve = _MAX_INPUT * _INPUT_COST + _MAX_OUTPUT * _OUTPUT_COST
         if self.reserved + reserve > self.max_usd:
-            self.last_text_source = 'budget_exhausted'
-            return "今天的云端聊天额度用完啦。" if zh else "I've reached my chat budget for now."
+            return offline('budget_exhausted', "今天的云端聊天额度用完啦。" if zh else "I've reached my chat budget for now.")
         messages = [*self.history[-4:], {"role": "user", "content": utterance[:_TURN_TEXT_LIMIT]}]
         wire = {"model": CHAT_MODEL, "store": False, "max_output_tokens": _MAX_OUTPUT,
                 "instructions": ("You are Loopy, a warm little desk robot. Answer the question immediately, "
@@ -157,10 +204,9 @@ class DailyDialogue:
         except Exception:
             text = ""
         if not text:
-            self.last_text_source = 'unavailable'
-            return "我刚刚没接上。我们等一下再聊吧。" if zh else "I didn't quite connect. Let's try again in a moment."
+            return offline('unavailable', "我刚刚没接上。我们等一下再聊吧。" if zh else "I didn't quite connect. Let's try again in a moment.")
         self.last_text_source = 'cloud'
-        answer = text[:70 if zh else 160]
+        answer = _checked_chat_answer(text, zh, utterance)[:70 if zh else 160]
         if remember:
             self.remember_turn(utterance, answer)
         return answer
@@ -317,6 +363,8 @@ class DailyDialogue:
             worker.close()
 
     def close(self):
+        if callable(getattr(self.local_chat, 'close', None)):
+            self.local_chat.close()
         self._close_workers()
         self._verified_languages.clear()
         self._audio_cache.clear()

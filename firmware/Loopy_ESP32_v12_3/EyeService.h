@@ -12,6 +12,7 @@
 #include "EyeMotion.h"
 #include "BroadcastDisplay.h"
 #include "Expression.h"
+#include "EyeLabels.h"
 #include "LookAroundOverride.h"
 
 // Include this service from the main sketch translation unit only. One task
@@ -49,8 +50,13 @@ struct EyeStatus {
 };
 
 namespace EyeServiceDetail {
-enum class CommandKind : uint8_t { Action, Mood, Event, Face, TouchFeedback };
-struct Command { CommandKind kind; uint8_t value; };
+enum class CommandKind : uint8_t { Action, Mood, Event, Face, TouchFeedback, Countdown };
+struct Command {
+  CommandKind kind; uint8_t value;
+  Loopy::RunMode runMode=Loopy::RunMode::Daily;
+  bool speaking=false;
+  uint32_t remaining=0, total=0;
+};
 static QueueHandle_t commandQueue = nullptr;
 static TaskHandle_t taskHandle = nullptr;
 static bool beginAttempted = false;
@@ -69,7 +75,11 @@ struct Runtime {
   Expression expression;
   LookAroundOverride lookOnce;
   Loopy::Face requestedFace=Loopy::Face::Daily;
+  Loopy::RunMode runMode=Loopy::RunMode::Daily;
+  bool speaking=false;
   ExpressionVisual previousVisual = {};
+  uint32_t countdownSeconds=0, countdownTotal=0;
+  uint8_t lastSignalPhase = 0;
   EyeState previous = {};
   bool previousValid = false, forceDraw = true, userPaused = false;
   bool broadcastReady = false;
@@ -211,12 +221,21 @@ inline void applyCommand(Runtime &r, const Command &command) {
       applyMood(r, static_cast<RobotMood>(command.value)); break;
     case CommandKind::Event:
       applyEvent(r, static_cast<EyeEvent>(command.value)); break;
+    case CommandKind::Countdown:
+      if(command.total || command.remaining>r.countdownSeconds || !command.remaining)
+        r.countdownTotal=command.total?command.total:command.remaining;
+      r.countdownSeconds=command.remaining;
+      if(r.view==DisplayView::Animated)r.forceDraw=true;
+      break;
     case CommandKind::TouchFeedback:
       r.touchKind=command.value;r.touchAtMs=millis();r.forceDraw=true;
       r.status.touchFeedbackKind=command.value;
       r.status.lastTouchFeedbackMs=r.touchAtMs;++r.status.touchFeedbackCount;
       break;
     case CommandKind::Face: {
+      if (r.runMode!=command.runMode || r.speaking!=command.speaking) {
+        r.runMode=command.runMode;r.speaking=command.speaking;r.forceDraw=true;
+      }
       r.requestedFace=static_cast<Loopy::Face>(command.value);
       if(r.lookOnce.active() && r.requestedFace==Loopy::Face::Alarm){
         r.lookOnce.cancel();
@@ -273,11 +292,21 @@ inline bool draw(Runtime &r) {
     }else r.touchKind=0;
   }
   const EyeState current=visual.eye;
-  const bool sameVisual=r.previousValid && !r.forceDraw &&
+  const uint8_t signalPhase=EyeLabels::phase(r.requestedFace,r.speaking,r.expressionMs);
+  const bool sameVisual=r.previousValid && !r.forceDraw && signalPhase==r.lastSignalPhase &&
       Expression::same(r.previousVisual,visual);
   const Rect area=sameVisual?Rect{}:Rect::full();
   if(area.empty()){r.forceDraw=false;return false;}
-  Expression::render(r.renderer,visual,area,pixels,false);
+  static_assert(PATCH==240 && PANEL==240, "Eye labels require a full 240px panel");
+  const auto renderEye = [&](bool right) {
+    Expression::render(r.renderer,visual,area,pixels,right);
+    if(r.view==DisplayView::Animated){
+      EyeLabels::draw(pixels,r.runMode,r.requestedFace,r.speaking,current,signalPhase);
+      if(r.countdownSeconds && r.requestedFace!=Loopy::Face::Alarm)
+        EyeLabels::drawCountdown(pixels,r.countdownSeconds,r.countdownTotal);
+    }
+  };
+  renderEye(false);
   // Mirrored angry/suspicious eyelids need a separately rendered right eye.
   // Normal v11 eyes still use the existing one-stream broadcast path.
   const bool asymmetric=visual.mirrorBrows && fabsf(visual.upperSlope)>0.0001f;
@@ -285,10 +314,11 @@ inline bool draw(Runtime &r) {
       OFFSET+area.x0,OFFSET+area.y0,area.width(),area.height(),pixels,PATCH*PATCH);
   if(!sent){
     leftLCD.drawRGBBitmap(OFFSET+area.x0,OFFSET+area.y0,pixels,area.width(),area.height());
-    if(asymmetric)Expression::render(r.renderer,visual,area,pixels,true);
+    if(asymmetric)renderEye(true);
     rightLCD.drawRGBBitmap(OFFSET+area.x0,OFFSET+area.y0,pixels,area.width(),area.height());
   }
   r.previousVisual=visual;
+  r.lastSignalPhase=signalPhase;
   r.previous = current;
   r.previousValid = true;
   r.forceDraw = false;
@@ -440,11 +470,26 @@ inline bool queueEyeEvent(EyeEvent event) {
       EyeServiceDetail::CommandKind::Event, static_cast<uint8_t>(event)};
   return xQueueSend(EyeServiceDetail::commandQueue, &command, 0) == pdTRUE;
 }
-inline bool queueFace(Loopy::Face face) {
+inline bool queueFace(Loopy::Face face,Loopy::RunMode mode=Loopy::RunMode::Daily,bool speaking=false) {
   if(!Loopy::validFace(face) ||
      !EyeServiceDetail::commandQueue || !eyeStatus().taskRunning)return false;
-  const EyeServiceDetail::Command command={EyeServiceDetail::CommandKind::Face,static_cast<uint8_t>(face)};
+  const EyeServiceDetail::Command command={EyeServiceDetail::CommandKind::Face,static_cast<uint8_t>(face),mode,speaking};
   return xQueueSend(EyeServiceDetail::commandQueue,&command,0)==pdTRUE;
+}
+// The control task owns the deadline. Send only changes, retrying a full queue
+// on its next iteration. Both eyes use the same sample and existing SPI frame.
+inline bool queueCountdown(uint32_t remainingSeconds,uint32_t totalSeconds=0){
+  static uint32_t lastRemaining=0,lastTotal=0;
+  if(!remainingSeconds)totalSeconds=0;
+  if(remainingSeconds==lastRemaining && totalSeconds==lastTotal)return true;
+  if(!EyeServiceDetail::commandQueue || !eyeStatus().taskRunning)return false;
+  EyeServiceDetail::Command command={EyeServiceDetail::CommandKind::Countdown,0};
+  command.remaining=remainingSeconds;
+  command.total=totalSeconds;
+  if(xQueueSend(EyeServiceDetail::commandQueue,&command,0)!=pdTRUE)return false;
+  lastRemaining=remainingSeconds;
+  lastTotal=totalSeconds;
+  return true;
 }
 // Called from the control task; SPI remains exclusively owned by the eye task.
 // 1: immediate physical DOWN, 2: confirmed single, 3: confirmed double.

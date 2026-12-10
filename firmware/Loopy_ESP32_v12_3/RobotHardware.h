@@ -1,5 +1,6 @@
 #pragma once
 #include <Arduino.h>
+#include <esp_system.h>
 #include <Wire.h>
 #include <Adafruit_PWMServoDriver.h>
 #include "WiFiSettings.h"
@@ -19,10 +20,12 @@ LoopyArm::Motion arm;
 bool servoReady = false, waving = false;
 bool pcaReachable = false;
 bool pulseEnabled = false, offPending = false;
-bool alarmWaveConsumed = false;
 uint32_t lastWrite = 0, lastControl = 0;
 uint16_t lastPulse = 0;
 float microsecondsPerTick = 0;
+uint8_t servoPrescale = 0;
+LoopyArm::RetainedHome retainedHome;
+bool manualHomePending = false;
 const char* hardwareError = "";
 
 inline bool deviceAt(TwoWire& b, uint8_t a) {
@@ -58,13 +61,10 @@ inline void releasePulse() {
     if (!tryFullOff()) hardwareError = "舵机关闭指令未确认，正在重试，请检查接线";
 }
 inline void emergencyStop() {
+    retainedHome.valid = false;
+    manualHomePending = false;
     arm.release(); waving = false; hardwareError = "";
     releasePulse();
-    // 不清除同一次闹钟的标记，避免停止手臂后又被闹钟启动。
-}
-inline void stopWave() {
-    emergencyStop();
-    alarmWaveConsumed = false; // 整个提醒结束，下一个新闹钟可以再挥动。
 }
 inline void releaseArm() { emergencyStop(); }
 inline void fault(const char* reason) {
@@ -107,6 +107,8 @@ inline bool available() {
     return true;
 }
 inline bool centreArm(uint32_t now) {
+    retainedHome.valid = false;
+    manualHomePending = false;
     (void)now;
     if (!available()) return false;
     hardwareError = "";
@@ -116,6 +118,8 @@ inline bool centreArm(uint32_t now) {
     return writePulse(arm.status().pulseUs, true);
 }
 inline bool jogArm(float angle, uint32_t now) {
+    retainedHome.valid = false;
+    manualHomePending = false;
     (void)now;
     if (!available() || hardwareError[0]) return false;
     const uint32_t current = millis();
@@ -124,22 +128,62 @@ inline bool jogArm(float angle, uint32_t now) {
     return writePulse(arm.status().pulseUs);
 }
 inline bool homeArm(uint32_t now) { return jogArm(0, now); }
-inline bool startWave(uint32_t now, unsigned kind) {
+inline bool confirmAndHome(uint32_t now) {
+    if (!arm.config().calibrated || arm.moving()) return false;
+    if (arm.status().positioned) return homeArm(now);
+    if (!centreArm(now)) return false;
+    manualHomePending = true;
+    return true;
+}
+inline bool startWave(uint32_t now) {
     (void)now;
-    if (!kind) { stopWave(); return true; }
-    // 原主程序每 15 秒请求一次闹钟挥臂，这里只接受第一次。
-    if (kind == 2 && alarmWaveConsumed) return false;
     if (!available() || hardwareError[0]) return false;
     const uint32_t current = millis();
     if (!arm.start(current)) return false;
     lastControl = current;
-    if (kind == 2) alarmWaveConsumed = true;
     waving = true;
     Serial0.printf("[ARM] start: %s, %.0f <-> %.0f deg, %u cycles\n",
-        kind == 2 ? "alarm" : "manual_or_focus",
+        "focus_warning",
         double(LoopyArm::UP_ANGLE_DEG), double(LoopyArm::DOWN_ANGLE_DEG),
         unsigned(LoopyArm::WAVE_COUNT));
     return true;
+}
+// Read before servo.begin() resets the PCA9685. No position is inferred
+// from the default 'disabled' angle. A cold/cleared driver has no proof.
+inline LoopyArm::RetainedHome priorOutput() {
+    LoopyArm::RetainedHome prior;
+    const auto reason = esp_reset_reason();
+    if (reason != ESP_RST_SW && reason != ESP_RST_EXT && reason != ESP_RST_POWERON) return prior;
+    auto reg = [](uint8_t address) -> int {
+        Wire.beginTransmission(PCA_ADDRESS);
+        Wire.write(address);
+        if (Wire.endTransmission(false) != 0 ||
+            Wire.requestFrom(PCA_ADDRESS, uint8_t(1)) != 1) return -1;
+        return Wire.read();
+    };
+    const int mode = reg(0x00), scale = reg(0xfe);
+    if (mode < 0 || (mode & 0x50) || scale < 3) return prior;
+    const uint8_t first = 0x06 + 4 * SERVO_CHANNEL;
+    const int onL = reg(first), onH = reg(first+1), offL = reg(first+2), offH = reg(first+3);
+    if (onL != 0 || onH != 0 || offL < 0 || offH < 0 || offH > 15) return prior;
+    prior.prescale = uint8_t(scale);
+    prior.off = uint16_t(offL | (offH << 8));
+    prior.valid = prior.off != 0;
+    return prior;
+}
+inline bool canResumeHome() {
+    const auto s = armStatus();
+    return servoReady && RobotConfig::ENABLE_SERVO_MOVES && !offPending && !s.enabled &&
+        !s.positioned && !s.lastError[0] && retainedHome.matches(s.config, servoPrescale, microsecondsPerTick);
+}
+inline bool resumeHome() {
+    const bool eligible = canResumeHome();
+    const auto prior = retainedHome;
+    retainedHome.valid = false;
+    if (!eligible || !available()) return false;
+    lastControl = millis();
+    if (!arm.resumeHome(prior, servoPrescale, microsecondsPerTick, lastControl)) return false;
+    return writePulse(arm.status().pulseUs, true);
 }
 inline bool readServoTiming() {
     Wire.beginTransmission(PCA_ADDRESS);
@@ -151,14 +195,16 @@ inline bool readServoTiming() {
     if (prescale < 3 || !oscillator) return false;
     const float hz = float(oscillator) / (4096.0f * (prescale + 1));
     if (hz < 45 || hz > 55) return false;
+    servoPrescale = uint8_t(prescale);
     microsecondsPerTick = 1000000.0f * (prescale + 1) / oscillator;
     return true;
 }
-inline void begin() {
+inline LoopyArm::RetainedHome begin() {
     Wire.begin(SDA0, SCL0); Wire.setClock(100000); Wire.setTimeOut(25);
     rightBus.begin(SDA1, SCL1); rightBus.setClock(100000); rightBus.setTimeOut(25);
     arm.requireOutputAcknowledgement(true);
     pcaReachable = deviceAt(Wire, PCA_ADDRESS);
+    auto prior = pcaReachable ? priorOutput() : LoopyArm::RetainedHome{};
     if (pcaReachable) pcaReachable = servo.begin();
     servoReady = pcaReachable;
     if (servoReady) {
@@ -172,9 +218,11 @@ inline void begin() {
         }
     }
     touch.begin(Wire, rightBus, millis()); scan();
+    if (!servoReady || offPending || hardwareError[0]) prior.valid = false;
     lastControl = millis();
     Serial0.printf("PCA9685: %s; touch: %s / %s\n",
         servoReady ? "OK" : "missing", touch.status(0).driver(), touch.status(1).driver());
+    return prior;
 }
 inline void tick(uint32_t now) {
     (void)now;
@@ -196,6 +244,10 @@ inline void tick(uint32_t now) {
     if (uint32_t(current - lastWrite) < PWM_UPDATE_MS) return;
     lastWrite = current;
     arm.tick(current);
+    if (manualHomePending && !arm.moving()) {
+        manualHomePending = false;
+        if (arm.status().positioned && !hardwareError[0]) homeArm(current);
+    }
     const auto s = arm.status();
     waving = s.waving;
     writePulse(s.pulseUs, s.awaitingOutput);

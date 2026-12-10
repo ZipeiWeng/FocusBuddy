@@ -80,7 +80,47 @@ class AdapterTests(unittest.TestCase):
         resumed = [item for item in observations if item.available_at == at(10) and item.values["status"] == "active"]
         self.assertEqual(len(resumed), 1)
         self.assertEqual(resumed[0].values["app"].casefold(), "chatwork")
+        self.assertIs(resumed[0].values["unlocked_at_report"], True)
+        self.assertNotIn("unlocked_at_report", observations[0].values)
         self.assertEqual(resumed[0].observed_at, resumed[0].available_at)
+
+    def test_late_close_of_old_app_neither_clears_nor_refreshes_new_foreground(self):
+        from data_fusion.focus_evidence import read_phone
+
+        path = self.folder / "phone_activity.csv"
+        fields = ("received_at_utc", "source", "app", "event")
+        for opened in ("opened", "foreground_observed"):
+            with self.subTest(opened=opened):
+                rows = [(0, "Mail", "opened"), (2, "Video App", opened),
+                        (3, "Mail", "closed"), (3, "unknown", "device_unlocked"),
+                        (21, "Mail", "closed"), (22, "video%20app", "closed")]
+                csv_file(path, fields, [dict(zip(fields, (stamp(t), "iphone_shortcuts", name, kind)))
+                                       for t, name, kind in rows])
+                items = list(read_phone(path))
+                self.assertEqual([(item.observed_at, item.available_at, item.values["status"], item.values["app"])
+                                  for item in items], [
+                    (at(0), at(0), "active", "Mail"), (at(2), at(2), "active", "Video App"),
+                    (at(22), at(22), "inactive", None)])
+
+    def test_unrelated_close_cannot_mask_phone_stop_events(self):
+        from data_fusion.focus_evidence import read_phone
+
+        path = self.folder / "phone_activity.csv"
+        fields = ("received_at_utc", "source", "app", "event")
+        for event, name, expected in (("closed", "unknown", "inactive"), ("closed", "Video", "inactive"),
+                                      ("device_locked", "unknown", "locked"),
+                                      ("disconnected", "unknown", "disconnected"),
+                                      ("device_unlocked", "unknown", "unknown")):
+            with self.subTest(event=event, name=name):
+                rows = [(0, "Video", "opened"), (1, "Mail", "closed"), (2, name, event)]
+                if event != "device_unlocked":
+                    rows.append((2, "Mail", "closed"))
+                csv_file(path, fields, [dict(zip(fields, (stamp(t), "iphone_shortcuts", app, kind)))
+                                       for t, app, kind in rows])
+                items = list(read_phone(path))
+                self.assertEqual([(item.observed_at, item.values["status"]) for item in items],
+                                 [(at(0), "active"), (at(2), expected)])
+                self.assertIsNone(items[-1].values["app"])
 
     def test_older_device_lock_arriving_after_measured_unlock_cannot_regress_state(self):
         from data_fusion.focus_evidence import read_phone

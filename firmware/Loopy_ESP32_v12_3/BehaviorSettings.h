@@ -13,8 +13,9 @@ struct Timing {
   uint32_t chatFallbackMs=300000;
   uint32_t clarificationCooldownMs=300000;
   uint32_t firmWarningAfterMs=600000;
-  uint32_t firmWarningRepeatMs=600000;
-  uint32_t warningResetMs=3600000;
+  uint32_t firmWarningRepeatMs=15000; // Voice only. Each gesture waits for return to home.
+  uint32_t relapseWindowMs=5000;
+  uint32_t focusRecoveryMs=300000;
   uint32_t hmmCooldownMs=20000;
   uint32_t mutterMinimumMs=480000;
   uint32_t mutterMaximumMs=900000;

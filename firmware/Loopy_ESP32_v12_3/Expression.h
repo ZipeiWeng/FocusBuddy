@@ -185,12 +185,6 @@ class Expression {
         const unsigned amount=unsigned(clampf(ring*v.touchGlow,0,1)*230.0f);
         if(amount)c=blend565(c,glow,amount);
       }
-      if(v.phaseBadge && x>=103 && x<=136 && y>=191 && y<=209){
-        const int column=(x-103)/7,local=(x-103)%7;
-        const int dy=y<200?200-y:y-200,dx=column<2?2-column:column-2;
-        if(v.phaseBadge==1 && local<4 && dy<=8-2*dx)c=0x07FF;
-        if(v.phaseBadge==2 && (column==0||column==2||column==4) && local<5 && dy<=2)c=0xFD20;
-      }
       if(v.phaseBadge==3){
         const int dx=x-(rightEye?177:62),dy=y-184;
         if(dy>=-17 && dy<=3 && (dx*dx+4*dy*dy<=165 || (dy<0 && dx*dx<=(dy+18)*(dy+18)/6)))

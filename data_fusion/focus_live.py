@@ -11,7 +11,7 @@ import stat
 
 from data_collection.Camera.ai_pose_paths import local_path
 
-from .focus_decision import FusionConfig, TaskProfile, infer_focus
+from .focus_decision import FusionConfig, TaskProfile, _FocusState, infer_focus
 from .focus_evidence import (
     _CAMERA_OBSERVATION_FIELDS, _CAMERA_VERIFICATION_FIELDS, _csv_records, _frame_identity,
     _unpaired_camera_sample, _verification_sample, read_phone, read_timeline,
@@ -37,7 +37,7 @@ class LiveFocus:
     """Release each complete window once, only using evidence already received."""
 
     def __init__(self, profile, *, start_utc, config=FusionConfig(), include_review_context=False,
-                 include_workstation=False):
+                 include_workstation=False, incremental=False):
         if not isinstance(profile, TaskProfile) or not isinstance(config, FusionConfig):
             raise ValueError("invalid_focus_configuration")
         self.profile, self.config = profile, config
@@ -47,8 +47,23 @@ class LiveFocus:
         self._step = timedelta(seconds=config.window_seconds)
         self._last_receipt = self._last_end = self.start
         self._emitted = 0
+        self._state = _FocusState() if incremental else None
         self._originals = {}
         self._evidence = []
+
+    def seed_recent(self, previous, *, received_utc):
+        """Seed a new task with unexpired observations, never the previous task's decisions."""
+        if self._emitted or self._evidence:
+            raise ValueError("seed_requires_new_live_session")
+        now = _utc(received_utc)
+        # Include negative and conflicting observations too. Dropping a close
+        # or focus loss could resurrect the preceding active phone or tab.
+        self.ingest((item for item in previous._originals.values()
+                     if item.available_at <= now and
+                     (now - item.observed_at).total_seconds() <= getattr(self.config, item.source + "_max_age")),
+                    received_utc=now)
+        if self._state is not None and previous._state is not None:
+            self._state.browser_episode_floor = previous._state.browser_episode_floor
 
     def ingest(self, records, *, received_utc):
         # Even if the host wall clock steps backward, newly seen records may
@@ -61,6 +76,10 @@ class LiveFocus:
                 if existing != item:
                     raise ValueError("conflicting_evidence_ids")
                 continue
+            # Daily CSV snapshots contain earlier rows on every append. A row
+            # older than its channel's latest observation cannot affect fusion.
+            if self._state is not None and self._state.precedes_latest(item):
+                continue
             self._originals[item.evidence_id] = item
             self._evidence.append(replace(item, available_at=max(item.available_at, receipt)))
 
@@ -70,12 +89,35 @@ class LiveFocus:
         if complete <= self._emitted:
             return []
         end = self.start + complete * self._step
-        rows = infer_focus(self._evidence, profile=self.profile, start_utc=self.start.isoformat(),
+        start = self._last_end if self._state is not None else self.start
+        rows = infer_focus(self._evidence, profile=self.profile, start_utc=start.isoformat(),
                            end_utc=end.isoformat(), config=self.config,
-                           include_review_context=self.include_review_context, include_workstation=self.include_workstation)
-        new = rows[self._emitted:]
+                           include_review_context=self.include_review_context,
+                           include_workstation=self.include_workstation, _state=self._state)
+        if self._state is not None:
+            # Keep future receipts, equal-timestamp conflicts and the most
+            # recent sample of each source. The state carries the alert streak.
+            self._evidence = [item for item in self._evidence if item.available_at >= end]
+            self._originals = {key: item for key, item in self._originals.items()
+                               if not self._state.precedes_latest(item)}
+        else:
+            rows = rows[self._emitted:]
         self._emitted, self._last_end = complete, end
-        return new
+        return rows
+
+    def preview(self, now_utc):
+        """Read the latest digital change without advancing the window or its vote counters."""
+        now = _utc(now_utc)
+        if self._state is None or not self._last_end <= now < self._last_end + self._step:
+            return None
+        state = self._state
+        scratch = replace(state, latest=state.latest.copy(), browser_latest=state.browser_latest.copy(),
+                          camera_history=state.camera_history.copy(),
+                          contested={key: ids.copy() for key, ids in state.contested.items()})
+        # Include observations received at this instant in the exclusive-end query.
+        return infer_focus(self._evidence, profile=self.profile, start_utc=self._last_end.isoformat(),
+                           end_utc=(now + timedelta(microseconds=1)).isoformat(), config=self.config,
+                           _state=scratch)[-1]
 
 
 def _series(specifications, prefix, day):
@@ -222,8 +264,13 @@ class _CameraPair:
         self.waiting_observation = {}
 
     def read(self, verification_path, observation_path):
-        verification, raw_verification = _read_camera_append(verification_path, self.verification,
-                                                             _CAMERA_VERIFICATION_FIELDS)
+        # The camera can be offline from launch. Its first failed frame creates
+        # telemetry before any successful inference creates the verification file.
+        if observation_path is not None and self.verification.file_id is None and not verification_path.exists():
+            verification, raw_verification = self.verification, []
+        else:
+            verification, raw_verification = _read_camera_append(verification_path, self.verification,
+                                                                 _CAMERA_VERIFICATION_FIELDS)
         records = _index_camera_rows(self.waiting_verification, raw_verification, verification=True)
         telemetry = {}
         observation = self.observation
@@ -245,7 +292,8 @@ class _CameraPair:
             if sample is not None:
                 result.append(sample)
                 del telemetry[identity]
-        verification.verify(verification_path)
+        if verification.file_id is not None:
+            verification.verify(verification_path)
         if observation_path is not None:
             observation.verify(observation_path)
         self.verification, self.observation = verification, observation

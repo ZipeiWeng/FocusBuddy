@@ -11,8 +11,9 @@ from data_fusion.focus_decision import UNKNOWN, UNRELATED, TaskProfile, infer_fo
 from data_fusion.focus_evidence import Evidence
 from data_fusion.loopy_bridge import ActivityCheck, ContextMemory, DailyNudge, InteractionEvidence, profile_for_task
 from data_fusion.loopy_dialogue import ChatTurnBuffer, DailyDialogue, robot_wav
-from data_fusion.loopy_robot import LoopyClient
-from scripts.run_loopy import _FOCUS_DEMO_CONFIG, _accept_recorded_text, _active_reply_recording, _wave_after_mood
+from data_fusion.loopy_moods import LoopyMoods
+from data_fusion.loopy_robot import LoopyClient, RobotError
+from scripts.run_loopy import _FOCUS_DEMO_CONFIG, _accept_recorded_text, _active_reply_recording, _route_daily_mood
 
 
 class WarmVoice:
@@ -26,43 +27,50 @@ class WarmVoice:
 
 
 class LoopyRobotTests(unittest.TestCase):
-    def test_armed_explicit_playful_angry_reuses_existing_firmware_wave_once(self):
+    def test_explicit_daily_gestures_use_only_face_and_spoken_reply_even_with_legacy_flag(self):
         state = {'stream_id': 'board', 'task_revision': 3, 'run_mode': 'daily',
+                 'mood_feedback_v1': True, 'audio': {'enabled': True},
                  'alarm_active': False, 'servo_ready': True, 'servo_waving': False,
                  'arm': {'calibrated': True, 'enabled': True, 'positioned': True, 'moving': False}}
-        client, log = Mock(), Mock()
-        client.state.return_value = state
+        for text in ('Loopy，生气一下！', '挥挥手', 'Please act angry.', 'Loopy, wave your arm, please.'):
+            with self.subTest(text=text):
+                client, log, reply = Mock(), Mock(), Mock()
+                language = 'en-US' if text.isascii() else 'zh-CN'
+                state['voice_language'] = language
+                client.state.return_value = state
+                moods = LoopyMoods()
+                args = SimpleNamespace(language=language, voice_wave=True, clear_arm=True)
+                def mood(current, command, locale):
+                    return _route_daily_mood(client, current, command, locale, moods, log, reply)
+                _accept_recorded_text(client, args, {'status': 'local_ai_transcribed', 'text': text},
+                                      state, None, log, question=None, memory=None,
+                                      previous_language=language, reply=reply, mood=mood)
+                client.event.assert_called_once_with('mood', value='angry', reply=0)
+                client.form.assert_not_called()
+                client.voice_text.assert_not_called()
+                reply.assert_called_once()
+                self.assertEqual(reply.call_args.args[1], language)
+                self.assertIn('face' if text.isascii() else '脸', reply.call_args.args[0])
+                self.assertNotRegex(reply.call_args.args[0], 'wave|挥')
 
-        _wave_after_mood(client, state, 'Loopy，生气一下！', True, log)
-
-        args, fields = client.form.call_args
-        self.assertEqual(args, ('/api/arm',))
-        self.assertEqual(fields['action'], 'wave')
-        self.assertEqual(len(fields['request_id']), 32)
-        self.assertEqual(client.form.call_count, 1)
-        log.assert_called_once_with('voice_wave_started')
-
-    def test_voice_wave_stays_idle_without_clearance_or_with_unrelated_words(self):
-        client, log = Mock(), Mock()
-        for text, enabled in (('生气一下', False), ('打我一下', True), ('我有点生气', True)):
-            with self.subTest(text=text, enabled=enabled):
-                _wave_after_mood(client, {}, text, enabled, log)
-        client.state.assert_not_called()
+    def test_daily_mood_without_speech_keeps_board_cue_and_no_arm_commands(self):
+        state = {'run_mode': 'daily', 'mood_feedback_v1': True}
+        client = Mock()
+        self.assertTrue(_route_daily_mood(client, state, '生气一下', 'zh-CN', LoopyMoods(), Mock(), None))
+        client.event.assert_called_once_with('mood', value='angry', reply=1)
         client.form.assert_not_called()
 
-    def test_voice_wave_checks_fresh_calibration_activity_and_task(self):
-        state = {'stream_id': 'board', 'task_revision': 3, 'run_mode': 'daily',
-                 'alarm_active': False, 'servo_ready': True, 'servo_waving': False,
-                 'arm': {'calibrated': True, 'enabled': True, 'positioned': True, 'moving': False}}
-        client, log = Mock(), Mock()
-        for changes in ({'task_revision': 4}, {'alarm_active': True}, {'servo_waving': True},
-                        {'arm': state['arm'] | {'calibrated': False}},
-                        {'arm': state['arm'] | {'enabled': False}},
-                        {'arm': state['arm'] | {'positioned': False}},
-                        {'reaction_test': {'active': True}}):
+    def test_mood_requests_do_not_interrupt_alarms_or_focus_or_announce_failed_actions(self):
+        state = {'run_mode': 'daily', 'mood_feedback_v1': True, 'audio': {'enabled': True}}
+        client, reply = Mock(), Mock()
+        for changes in ({'run_mode': 'focus'}, {'alarm_active': True}, {'mood_feedback_v1': False}):
             with self.subTest(changes=changes):
-                client.state.return_value = state | changes
-                _wave_after_mood(client, state, '生气一下', True, log)
+                self.assertFalse(_route_daily_mood(client, state | changes, '生气一下', 'zh-CN',
+                                                   LoopyMoods(), Mock(), reply))
+        client.event.assert_not_called()
+        client.event.side_effect = RobotError('busy', status=409)
+        self.assertTrue(_route_daily_mood(client, state, '生气一下', 'zh-CN', LoopyMoods(), Mock(), reply))
+        reply.assert_not_called()
         client.form.assert_not_called()
 
     def test_pc_voice_text_routes_once_without_acknowledging_a_missing_board_clip(self):
@@ -171,6 +179,35 @@ class LoopyRobotTests(unittest.TestCase):
         self.assertIn('chat budget', chat.response('Hello', 'en-US'))
         self.assertEqual(chat.last_text_source, 'budget_exhausted')
         self.assertEqual(len(calls), 1)
+
+    def test_chat_cannot_announce_a_fictitious_alarm(self):
+        chat = DailyDialogue(language='zh-CN', local_chat=Mock(return_value='好的，五点我会提醒你开会。'))
+        self.assertIn('还没设置', chat.response('五点', 'zh-CN'))
+        fake = Mock(return_value={'output': [{'content': [{'type':'output_text', 'text':"Your alarm is set."}]}]})
+        chat = DailyDialogue(language='en-US', transport=fake, max_usd='0.01')
+        self.assertIn('Nothing', chat.response('At five', 'en-US'))
+
+    def test_chat_cannot_promise_an_unexecuted_timer(self):
+        for answer in ('好的，我来设置。', 'OK，我来设置', '我这就帮你设置闹钟。', '倒计时开始了！',
+                       "OK, I’ll set it up.", "Sure, I'll set a timer.", 'Timer started.', "Let me set that."):
+            with self.subTest(answer=answer):
+                language = 'en-US' if answer.isascii() or 'I’ll' in answer else 'zh-CN'
+                chat = DailyDialogue(language=language, local_chat=Mock(return_value=answer))
+                self.assertIn("Nothing" if language == 'en-US' else '还没设置', chat.response('count from 5'))
+
+    def test_local_model_when_no_cloud_or_insufficient_budget(self):
+        local = Mock(return_value='I am here.')
+        for transport in (None, Mock()):
+            chat = DailyDialogue(language='en-US', transport=transport, local_chat=local, max_usd='0.000001')
+            self.assertEqual(chat.response('Hi', remember=False), 'I am here.')
+            self.assertEqual(chat.history, [])
+            self.assertEqual(chat.calls, 0)
+            self.assertEqual(chat.last_text_source, 'local_model')
+            if transport is not None:
+                transport.assert_not_called()
+            chat.response('你好', 'zh-CN')
+            local.assert_called_with('你好', 'zh-CN', [])
+            self.assertEqual(len(chat.history), 2)
 
     def test_unplayed_candidate_never_enters_conversation_history(self):
         from threading import Event

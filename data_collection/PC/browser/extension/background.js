@@ -5,10 +5,12 @@ const ENDPOINT = 'http://127.0.0.1:8766/event';
 const ALARM_NAME = 'focusbuddy_browser_heartbeat';
 const HEARTBEAT_MS = 4800;
 const HEARTBEAT_RECENT_MS = 4400;
-const recent = new Map();
+// Only the latest foreground observation is eligible for de-duplication.
+// Holding one entry avoids retaining excerpts for every tab ever opened.
+let recent = null;
 const CLIENT_VERSION = (() => {
-  try {return api.runtime.getManifest?.()?.version || '3.2.1';}
-  catch (_) {return '3.2.1';}
+  try {return api.runtime.getManifest?.()?.version || '3.2.2';}
+  catch (_) {return '3.2.2';}
 })();
 const SKIP_HOSTS = [
   'mail.google.com', 'gmail.com', 'outlook.live.com', 'outlook.office.com',
@@ -20,7 +22,8 @@ const SKIP_HOSTS = [
   'drive.google.com', 'docs.google.com',
   'auth.openai.com', 'auth0.openai.com', 'accounts.openai.com'
 ];
-const AI_METADATA_HOSTS = ['chatgpt.com', 'chat.openai.com', 'claude.ai', 'gemini.google.com'];
+const AI_METADATA_HOSTS = ['chatgpt.com', 'chat.openai.com', 'claude.ai', 'gemini.google.com',
+  'copilot.microsoft.com', 'chat.mistral.ai'];
 const SKIP_PARTS = ['bank', 'payment', 'checkout', 'signin', 'password', 'wallet', 'billing', 'oauth', 'authenticate'];
 const BROWSERS = ['chrome', 'edge', 'brave', 'opera', 'vivaldi', 'firefox', 'safari', 'chromium', 'other'];
 const SETTINGS = {enabled:false, autoText:false, browserLabel:'auto', extraBlocked:''};
@@ -54,17 +57,18 @@ async function inferBrowser() {
   return 'other';
 }
 function metadataOnlySite(url) {
-  return AI_METADATA_HOSTS.includes(url.hostname.toLowerCase());
+  return AI_METADATA_HOSTS.includes(url.hostname.toLowerCase().replace(/\.+$/, ''));
 }
 function blockedSite(url, custom) {
-  const host = url.hostname.toLowerCase();
+  const host = url.hostname.toLowerCase().replace(/\.+$/, '');
   const path = url.pathname.toLowerCase();
   const extras = String(custom || '').toLowerCase().split(/[\s,;]+/).filter(Boolean);
   // Exact AI chat hosts may emit title/base-URL metadata. Their unknown
   // subdomains remain blocked, and a custom exclusion always wins.
   const defaultBlocked = SKIP_HOSTS.some(x => (host === x || host.endsWith('.' + x)) &&
     !(host === x && AI_METADATA_HOSTS.includes(x)));
-  if (defaultBlocked || extras.some(x => host === x || host.endsWith('.' + x)) ||
+  if (defaultBlocked || AI_METADATA_HOSTS.some(x => host.endsWith('.' + x)) ||
+      extras.some(x => host === x || host.endsWith('.' + x)) ||
       SKIP_PARTS.some(x => host.includes(x) || path.includes(x))) return true;
   if (metadataOnlySite(url)) {
     let decodedPath;
@@ -73,11 +77,24 @@ function blockedSite(url, custom) {
   }
   return false;
 }
+// Match the local receiver's private-page exclusions before injecting a
+// text reader. The receiver independently checks every submitted excerpt.
+function mayReadText(url) {
+  const host = url.hostname.toLowerCase().replace(/\.+$/, '');
+  if (url.username || url.password || !host.includes('.') ||
+      /\.(local|internal|localhost|\d+)$/.test(host)) return false;
+  let path;
+  try {path = decodeURIComponent(url.pathname);} catch (_) {return false;}
+  return !/(?:sign-?in|(?:^|[./_-])(?:auth|log-?in|sign-?up|accounts?|register|registration|inbox|mail|webmail)(?:[./_;-]|$))/i.test(host + path)
+    && !SKIP_PARTS.some(part => path.toLowerCase().includes(part));
+}
 // Executed only within the currently focused tab, after explicit user permission.
 function extractVisibleText(expectedUrl) {
-  if (location.href !== expectedUrl) return null;
+  if (location.href !== expectedUrl || document.visibilityState !== 'visible') return null;
   function clean(s, n) {return String(s || '').replace(/\s+/g,' ').trim().slice(0,n);}
+  const excluded = 'script,style,noscript,textarea,button,input,select,option,form,[contenteditable],[role="textbox"],[aria-hidden="true"]';
   const h1 = clean([...document.querySelectorAll('h1')].slice(0,2)
+    .filter(x => !x.closest(excluded) && !x.querySelector(excluded))
     .map(x=>x.innerText).join(' | '),200);
   const meta = clean(document.querySelector('meta[name="description"]')?.content ||
                      document.querySelector('meta[property="og:description"]')?.content || '',300);
@@ -89,7 +106,7 @@ function extractVisibleText(expectedUrl) {
       acceptNode(node) {
         const el = node.parentElement;
         if (!el || !node.nodeValue?.trim()) return NodeFilter.FILTER_REJECT;
-        if (el.closest('script,style,noscript,textarea,button,input,select,option,form,[contenteditable="true"],[role="textbox"], [aria-hidden="true"]')) return NodeFilter.FILTER_REJECT;
+        if (el.closest(excluded)) return NodeFilter.FILTER_REJECT;
         if (getComputedStyle(el).display === 'none' || getComputedStyle(el).visibility === 'hidden') return NodeFilter.FILTER_REJECT;
         return NodeFilter.FILTER_ACCEPT;
       }
@@ -139,7 +156,7 @@ async function captureTab(tabId, eventType) {
       page_title:tab.title || '', content_allowed:false,
       page_h1:'',meta_description:'',visible_text_excerpt:''
     };
-    if (s.autoText && !privateService && !heartbeat) {
+    if (s.autoText && !privateService && !heartbeat && mayReadText(url)) {
       const granted = await api.permissions.contains({origins:['http://*/*', 'https://*/*']});
       if (granted) {
         try {
@@ -159,7 +176,8 @@ async function captureTab(tabId, eventType) {
       return captureResult(false, false, 'blocked', '网站已加入排除规则，本次记录已取消。');
     }
     const currentTab = await api.tabs.get(tabId);
-    if (!currentTab?.active || currentTab.url !== tab.url || currentTab.incognito) {
+    if (!currentTab?.active || currentTab.url !== tab.url || currentTab.incognito ||
+        (!heartbeat && currentTab.title !== tab.title)) {
       return captureResult(false, false, 'inactive', '标签页已切换或导航，请在当前网页重新采集。');
     }
     if (!(await api.windows.get(currentTab.windowId))?.focused) {
@@ -172,10 +190,12 @@ async function captureTab(tabId, eventType) {
     if (heartbeat) payload.page_title = currentTab.title || '';
     const metadataFingerprint = JSON.stringify([payload.browser,payload.domain,payload.path,payload.url,payload.page_title]);
     const fingerprint = JSON.stringify([metadataFingerprint,payload.page_h1,payload.meta_description,payload.visible_text_excerpt]);
-    const last=recent.get(tabId);
+    const last = recent?.tabId === tabId ? recent : null;
+    // A -> B -> A and regaining window focus are real changes. Even when
+    // the title matches, the receiver needs them to replace the previous tab.
     if (last && (heartbeat
       ? last.metadataFingerprint === metadataFingerprint && Date.now()-last.metadataTime < HEARTBEAT_RECENT_MS
-      : eventType !== 'manual' && last.fingerprint === fingerprint && Date.now()-last.time < 1400)) {
+      : eventType === 'updated' && last.fingerprint === fingerprint && Date.now()-last.time < 1400)) {
       return captureResult(true, false, 'duplicate', '刚刚已记录相同内容，已跳过重复事件。');
     }
     const controller = new AbortController();
@@ -194,8 +214,8 @@ async function captureTab(tabId, eventType) {
         return captureResult(false, false, 'receiverfailed', '接收器没有确认写入成功，请检查当前 receiver.py 是否为新版。');
       }
       const received = Date.now();
-      recent.set(tabId,{...recent.get(tabId), ...(heartbeat ? {} : {fingerprint,time:received}),
-        metadataFingerprint,metadataTime:received});
+      recent = {tabId, ...(heartbeat ? {} : {fingerprint,time:received}),
+        metadataFingerprint, metadataTime:received};
       if (receipt.saved === false) return captureResult(true, false, 'duplicate', '接收器已存在此事件，已跳过重复记录。');
       return captureResult(true, true, 'recorded', privateService
         ? '已写入 AI 标签页标题和服务名称；不采集聊天正文或会话 URL。'
@@ -234,30 +254,35 @@ function cancelHeartbeatTimer() {
 }
 function stopFastHeartbeat() {
   heartbeatGeneration++;
+  recent = null;
   cancelHeartbeatTimer();
 }
-function scheduleFastHeartbeat() {
+function scheduleFastHeartbeat(canRetry = true) {
   if (heartbeatTimer === null) {
     heartbeatTimer = setTimeout(() => {
       heartbeatTimer = null;
-      void refreshHeartbeat();
+      void refreshHeartbeat(canRetry);
     }, HEARTBEAT_MS);
   }
 }
-function maintainFastHeartbeat(capture) {
+function maintainFastHeartbeat(capture, canRetry = true) {
   const generation = heartbeatGeneration;
   return capture.then(result => {
-    // Stop polling when the page cannot contribute foreground metadata. A
-    // later activation, setting change or recovery alarm can start it again.
-    if (generation === heartbeatGeneration &&
-        ['recorded','duplicate','receiverfailed','timeout'].includes(result.reason)) scheduleFastHeartbeat();
+    if (generation !== heartbeatGeneration) return result;
+    if (['recorded','duplicate','receiverfailed','timeout'].includes(result.reason)) {
+      scheduleFastHeartbeat();
+    } else if (canRetry && ['no_tab','inactive'].includes(result.reason)) {
+      // During a tab switch Chrome may briefly have no active tab. Re-check
+      // focus and permissions once before falling back to the recovery alarm.
+      scheduleFastHeartbeat(false);
+    }
     return result;
   });
 }
-function refreshHeartbeat() {
+function refreshHeartbeat(canRetry = true) {
   if (heartbeatInFlight) return heartbeatInFlight;
   cancelHeartbeatTimer();
-  heartbeatInFlight = maintainFastHeartbeat(captureCurrent('heartbeat')).finally(() => {heartbeatInFlight = null;});
+  heartbeatInFlight = maintainFastHeartbeat(captureCurrent('heartbeat'), canRetry).finally(() => {heartbeatInFlight = null;});
   return heartbeatInFlight;
 }
 
@@ -266,15 +291,27 @@ api.tabs.onUpdated.addListener((tabId,change,tab)=>{
   if(tab.active && ('url' in change || 'title' in change || change.status === 'complete'))
     void maintainFastHeartbeat(captureTab(tabId,'updated'));
 });
-api.tabs.onRemoved?.addListener(tabId=>{recent.delete(tabId);});
+api.tabs.onRemoved?.addListener(tabId=>{if (recent?.tabId === tabId) recent = null;});
 api.windows.onFocusChanged.addListener(windowId=>{
-  if(windowId === api.windows.WINDOW_ID_NONE) stopFastHeartbeat();
-  else void maintainFastHeartbeat(captureCurrent('window_focused'));
+  stopFastHeartbeat();
+  if (windowId === api.windows.WINDOW_ID_NONE) return;
+  const generation = heartbeatGeneration;
+  void maintainFastHeartbeat(captureCurrent('window_focused')).then(result => {
+    // Chrome can announce focus before windows.get reports it. Retry once
+    // with all normal checks, then leave background windows alone.
+    if (result.reason === 'background' && generation === heartbeatGeneration && heartbeatTimer === null) {
+      heartbeatTimer = setTimeout(() => {
+        heartbeatTimer = null;
+        void maintainFastHeartbeat(captureCurrent('window_focused'), false);
+      }, 250);
+    }
+  });
 });
 api.storage.onChanged?.addListener((changes, area) => {
-  if (area !== 'local' || !changes.enabled) return;
-  if (changes.enabled.newValue === true) scheduleFastHeartbeat();
-  else stopFastHeartbeat();
+  if (area !== 'local') return;
+  if (changes.autoText || changes.extraBlocked) recent = null;
+  if (changes.enabled && changes.enabled.newValue !== true) stopFastHeartbeat();
+  else if (changes.enabled || changes.extraBlocked) scheduleFastHeartbeat();
 });
 api.alarms.onAlarm.addListener(alarm=>{
   if(alarm.name === ALARM_NAME) void refreshHeartbeat();

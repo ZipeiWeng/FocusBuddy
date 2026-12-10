@@ -13,6 +13,7 @@ struct Action {
   Phrase phrase=Phrase::None;
   Cue cue=Cue::None;
   uint32_t value=0;
+  uint32_t waveEpisode=0;
   bool replyAfter=false;
 };
 struct Snapshot {
@@ -21,14 +22,26 @@ struct Snapshot {
   Presence presence=Presence::Unknown;
   Face face=Face::Daily;DailyMood mood=DailyMood::Neutral;
   Evidence evidence=Evidence::Unknown;
+  uint32_t episodeId=0;
   bool listening=false,chatAllowed=false,speaking=false,awaitingTask=false;
   bool alarmActive=false,humanTalking=false,evidenceFresh=false,presenceFresh=false;
+  bool evidenceMessageFresh=false;  // Includes an explicit UNKNOWN, never silence.
   bool inputWindowActive=false,replyPreparing=false,processing=false;
   uint8_t warningLevel=0;bool focusDemo=false;
   uint32_t inputRemainingMs=0,speechIdleMs=0,taskVersion=0,droppedActions=0;
   char task[384]={};
   char context[64]={};
 };
+// Parking can finish a previously authorised movement. It never enables a
+// released servo or authorises another stroke.
+enum class ArmIntent:uint8_t { Stop, ReturnHome, Wave };
+inline ArmIntent focusArmIntent(const Snapshot &s,bool allowWave,bool allowReturn){
+  if(allowWave && s.runMode==RunMode::Focus && !s.awaitingTask && !s.alarmActive &&
+     s.presenceFresh && s.presence==Presence::Present && s.evidenceFresh &&
+     s.evidence==Evidence::Unrelated && s.warningLevel==2 && s.episodeId!=0)
+    return ArmIntent::Wave;
+  return allowReturn ? ArmIntent::ReturnHome : ArmIntent::Stop;
+}
 inline const char *evidenceName(Evidence e){
   switch(e){case Evidence::Pending:return "pending";case Evidence::Uncertain:return "uncertain";
   case Evidence::Unverified:return "unverified";case Evidence::Related:return "related";
@@ -45,10 +58,10 @@ class StateMachine {
     runMode_=RunMode::Daily;voiceMode_=VoiceMode::Wake;presence_=Presence::Unknown;lastKnownPresence_=Presence::Unknown;
     evidence_=Evidence::Unknown;head_=tail_=count_=0;dropped_=0;task_[0]=context_[0]=0;
     taskVersion_=0;rng_=seed?seed:1;lastHumanAt_=lastVoiceAt_=now;
-    presenceAt_=evidenceAt_=now;hasPresence_=hasEvidence_=false;
+    presenceAt_=evidenceAt_=now;hasPresence_=hasEvidence_=receivedEvidence_=false;
     inputOpen_=speaking_=humanTalking_=awaitingTask_=alarm_=waking_=waitingResponse_=false;
-    speechReply_=false;replyPreparing_=false;hostVoicePending_=false;moodReadyFollow_=false;clearMood();warningLevel_=0;hasDistraction_=false;episode_=warnedEpisode_=false;
-    focusDemo_=false;hadHmm_=false;clearQuestions();scheduleMutter(now);
+    speechReply_=false;replyPreparing_=false;hostVoicePending_=false;moodReadyFollow_=false;clearMood();
+    resetEvaluation();scheduleMutter(now);
   }
   void tick(uint32_t now){
     updateClock(now);
@@ -69,9 +82,11 @@ class StateMachine {
     s.speaking=speaking_;s.awaitingTask=awaitingTask_;s.alarmActive=alarm_;s.humanTalking=humanTalking_;
     s.presenceFresh=hasPresence_ && elapsed(now,presenceAt_)<timing_.presenceStaleMs;
     s.evidenceFresh=hasEvidence_ && elapsed(now,evidenceAt_)<timing_.evidenceStaleMs;
+    s.evidenceMessageFresh=receivedEvidence_ && elapsed(now,evidenceAt_)<timing_.evidenceStaleMs;
     s.inputWindowActive=inputOpen_ && elapsed(now,inputAt_)<timing_.inputWindowMs;
     s.inputRemainingMs=s.inputWindowActive?timing_.inputWindowMs-elapsed(now,inputAt_):0;
     s.replyPreparing=replyPreparing_;s.processing=waitingResponse_;s.mood=dailyMood_;
+    s.episodeId=episode_?episodeId_:0;
     s.speechIdleMs=elapsed(now,lastVoiceAt_);s.warningLevel=warningLevel_;s.focusDemo=focusDemo_;
     s.taskVersion=taskVersion_;s.droppedActions=dropped_;
     memcpy(s.task,task_,sizeof(task_));memcpy(s.context,context_,sizeof(context_));return s;
@@ -85,7 +100,7 @@ class StateMachine {
     presence_=p;presenceAt_=now;hasPresence_=p!=Presence::Unknown;
     if(p!=Presence::Unknown)lastKnownPresence_=p;
     if(p!=Presence::Present){
-      clearMood();breakEpisode();evidence_=Evidence::Unknown;hasEvidence_=false;
+      clearMood();breakEpisode();evidence_=Evidence::Unknown;hasEvidence_=receivedEvidence_=false;
       if(p==Presence::Absent){
         humanTalking_=false;waitingResponse_=false;replyPreparing_=false;closeInput();waking_=false;
         // An alarm remains audible even if its sleeping owner is not in view.
@@ -103,7 +118,9 @@ class StateMachine {
     }
   }
   void onTap(uint32_t now){
-    updateClock(now);if(alarm_)stopAlarm(now);openListening(now,true);
+    updateClock(now);
+    if(alarm_){stopAlarm(now);return;}
+    openListening(now,true);
     push(ActionType::Sound,Phrase::None,Cue::Listen);
   }
   void onWake(uint32_t now){onTap(now);}
@@ -196,32 +213,59 @@ class StateMachine {
   }
   void onEvidence(Evidence e,const char *context,uint32_t now){
     updateClock(now);if(runMode_!=RunMode::Focus || awaitingTask_)return;
-    if(focusDemo_&&(e!=Evidence::Unrelated || !context || strcmp(context_,context))){
-      breakEpisode();warningLevel_=0;
-    }
+    // Different foreground tabs can still be one continuous distraction.
+    // An interruption, stale evidence, or absence breaks the episode instead.
     const Evidence old=evidence_;evidence_=e;evidenceAt_=now;hasEvidence_=e!=Evidence::Unknown;
+    receivedEvidence_=true;
     copyText(context_,sizeof(context_),context && context[0]?context:"unspecified");
-    if(e!=Evidence::Unrelated)breakEpisode();
+    if(e!=Evidence::Unrelated){
+      const bool present=!alarm_ && hasPresence_ && presence_==Presence::Present;
+      // A tab switch can briefly report Unknown before the new title arrives.
+      // It ends motion but never counts towards five minutes of work.
+      if(present && episode_ && warningLevel_==2){
+        recentStop_=true;stoppedAt_=now;
+      }
+      breakEpisode(present);
+      if(e!=Evidence::Related)recovering_=false;
+      else if(present && firmHistory_ && !recovering_){recovering_=true;workAt_=now;}
+    }
     if(e==Evidence::Pending && old!=Evidence::Pending &&
        (!hadHmm_ || elapsed(now,hmmAt_)>=timing_.hmmCooldownMs) && presence_==Presence::Present && !alarm_){
       push(ActionType::Sound,Phrase::None,Cue::Hmm);hmmAt_=now;hadHmm_=true;
     }
     if(e==Evidence::Unrelated){
-      if(hasDistraction_ && elapsed(now,lastDistractionAt_)>=timing_.warningResetMs)warningLevel_=0;
-      hasDistraction_=true;lastDistractionAt_=now;
-      if(!episode_){episode_=true;warnedEpisode_=false;episodeAt_=now;}
+      if(alarm_ || !hasPresence_ || presence_!=Presence::Present)return;
+      if(!episode_){
+        // A fresh demo relapse needs no second countdown. Only continuous
+        // confirmed work clears firmHistory_ in updateClock().
+        resumeNow_=firmHistory_ && (focusDemo_ || (recentStop_ && elapsed(now,stoppedAt_)<=timing_.relapseWindowMs));
+        recentStop_=recovering_=false;
+        episode_=true;warnedEpisode_=false;episodeAt_=now;++episodeId_;
+      }
+      freshForWave_=true;
     }
     evaluateEvidence(now);
   }
+  // Only the hardware owner can report a completed return. No open-loop wave timer.
+  void deferFocusWave(){
+    if(episode_ && warningLevel_==2)freshForWave_=true;
+  }
+  void onFocusWaveHome(uint32_t now){
+    updateClock(now);
+    if(recentStop_)stoppedAt_=now;
+    if(episode_ && warningLevel_==2 && evidence_==Evidence::Unrelated && !alarm_)
+      repeatAtHome_=true;
+  }
   void startAlarm(uint32_t now){
     updateClock(now);if(alarm_)return;clearMood();alarm_=true;speaking_=false;speechReply_=false;
+    breakEpisode();
     humanTalking_=false;waitingResponse_=false;replyPreparing_=false;closeInput();
     push(ActionType::StopAudio);push(ActionType::Sound,Phrase::None,Cue::Alarm);
-    push(ActionType::Wave,Phrase::None,Cue::None,2);
+    // Alarms use sound and eyes only, even outside demo mode.
   }
   void stopAlarm(uint32_t now){
     (void)now;if(!alarm_)return;alarm_=false;speaking_=false;speechReply_=false;
-    push(ActionType::StopAudio);push(ActionType::Wave,Phrase::None,Cue::None,0);
+    push(ActionType::StopAudio);
   }
 
  private:
@@ -252,9 +296,9 @@ class StateMachine {
     if(voiceMode_==VoiceMode::Chat && !humanTalking_ && elapsed(now,lastVoiceAt_)>=timing_.chatFallbackMs){
       voiceMode_=VoiceMode::Wake;push(ActionType::ModeChanged,Phrase::None,Cue::None,0);
     }
-    if(hasDistraction_ && elapsed(now,lastDistractionAt_)>=timing_.warningResetMs){
-      warningLevel_=0;hasDistraction_=false;breakEpisode();
-    }
+    if(recentStop_ && elapsed(now,stoppedAt_)>timing_.relapseWindowMs)recentStop_=false;
+    if(recovering_ && elapsed(now,workAt_)>=timing_.focusRecoveryMs)
+      firmHistory_=recovering_=recentStop_=false;
   }
   static constexpr uint8_t QUEUE_SIZE=32,QUESTION_SLOTS=8;
   struct Question {bool used=false;uint32_t at=0;char context[64]={};};
@@ -271,6 +315,7 @@ class StateMachine {
       head_=uint8_t((head_+1)%QUEUE_SIZE);--count_;
     }
     Action &a=queue_[tail_];a.type=t;a.phrase=p;a.cue=c;a.value=v;a.replyAfter=reply;
+    a.waveEpisode=(t==ActionType::Wave && v==1)?episodeId_:0;
     tail_=uint8_t((tail_+1)%QUEUE_SIZE);++count_;return true;
   }
   bool listening(uint32_t now) const {
@@ -324,11 +369,16 @@ class StateMachine {
     case DailyMood::Sleepy:return Cue::MoodSleepy;case DailyMood::Happy:return Cue::MoodHappy;
     case DailyMood::Sad:return Cue::MoodSad;case DailyMood::Grumpy:return Cue::MoodGrumpy;
     case DailyMood::Angry:return Cue::MoodAngry;default:return Cue::None;}}
-  void breakEpisode(){episode_=false;warnedEpisode_=false;}
+  void breakEpisode(bool stillPresent=false){
+    episode_=false;warnedEpisode_=false;
+    resumeNow_=repeatAtHome_=freshForWave_=false;
+    if(!stillPresent)recovering_=recentStop_=false;
+    if(focusDemo_ || warningLevel_==2)warningLevel_=0;
+  }
   void clearQuestions(){for(uint8_t i=0;i<QUESTION_SLOTS;++i)questions_[i]=Question{};}
   void resetEvaluation(){
-    focusDemo_=false;evidence_=Evidence::Unknown;hasEvidence_=false;context_[0]=0;
-    breakEpisode();warningLevel_=0;hasDistraction_=false;hadHmm_=false;clearQuestions();
+    focusDemo_=false;evidence_=Evidence::Unknown;hasEvidence_=receivedEvidence_=false;context_[0]=0;
+    breakEpisode();warningLevel_=0;firmHistory_=false;hadHmm_=false;clearQuestions();
   }
   int questionSlot(uint32_t now) const {
     int reusable=-1;
@@ -351,32 +401,43 @@ class StateMachine {
         memcpy(questions_[slot].context,context_,sizeof(context_));
       }
     }
-    if(evidence_!=Evidence::Unrelated || !episode_ || !canSpeakNow())return;
+    if(evidence_!=Evidence::Unrelated || !episode_)return;
+    if(warningLevel_==2){
+      // Every new group needs both a home acknowledgement and another
+      // positive observation since the preceding gesture was requested.
+      if(repeatAtHome_ && freshForWave_ && !humanTalking_ && !waitingResponse_ && !hostVoicePending_ &&
+         push(ActionType::Wave,Phrase::None,Cue::None,1))repeatAtHome_=freshForWave_=false;
+      if(canSpeakNow() && elapsed(now,strongAt_)>=timing_.firmWarningRepeatMs)firmWarning(now);
+      return;
+    }
+    if(!canSpeakNow())return;
+    if(firmHistory_){
+      if(resumeNow_ || elapsed(now,episodeAt_)>=timing_.relapseWindowMs)firmWarning(now);
+      return;
+    }
     if(focusDemo_){
       if(!warnedEpisode_ && elapsed(now,episodeAt_)>=5000u){
         if(requestSpeech(Phrase::SoftWarn2,now,false)){warningLevel_=1;warnedEpisode_=true;episodeAt_=now;}
       }else if(warnedEpisode_ && warningLevel_==1 && elapsed(now,episodeAt_)>=5000u){
-        if(requestSpeech(Phrase::DemoFirmWarn,now,false)){
-          warningLevel_=2;push(ActionType::Wave,Phrase::None,Cue::None,1);
-        }
+        firmWarning(now);
       }
       return;
     }
     if(!warnedEpisode_){
-      if(warningLevel_>=2){firmWarning(now);warnedEpisode_=true;}
-      else {
-        const Phrase p=static_cast<Phrase>(static_cast<unsigned>(Phrase::SoftWarn1)+random()%3);
-        if(requestSpeech(p,now,true)){warningLevel_=1;warnedEpisode_=true;episodeAt_=now;}
-      }
+      const Phrase p=static_cast<Phrase>(static_cast<unsigned>(Phrase::SoftWarn1)+random()%3);
+      if(requestSpeech(p,now,true)){warningLevel_=1;warnedEpisode_=true;episodeAt_=now;}
       return;
     }
-    if(warningLevel_<2 && elapsed(now,episodeAt_)>=timing_.firmWarningAfterMs)firmWarning(now);
-    else if(warningLevel_>=2 && elapsed(now,strongAt_)>=timing_.firmWarningRepeatMs)firmWarning(now);
+    if(elapsed(now,episodeAt_)>=timing_.firmWarningAfterMs)firmWarning(now);
   }
   void firmWarning(uint32_t now){
-    const Phrase p=static_cast<Phrase>(static_cast<unsigned>(Phrase::FirmWarn1)+random()%3);
-    if(requestSpeech(p,now,true)){
-      warningLevel_=2;strongAt_=now;push(ActionType::Wave,Phrase::None,Cue::None,1);
+    const Phrase p=focusDemo_?Phrase::DemoFirmWarn:
+      static_cast<Phrase>(static_cast<unsigned>(Phrase::FirmWarn1)+random()%3);
+    if(requestSpeech(p,now,!focusDemo_)){
+      strongAt_=now;
+      if(warningLevel_==2)return; // Speech repeats independently of the arm.
+      warningLevel_=2;firmHistory_=true;freshForWave_=false;
+      push(ActionType::Wave,Phrase::None,Cue::None,1);
     }
   }
   static bool space(char c){return c==' '||c=='\t'||c=='\n'||c=='\r';}
@@ -396,19 +457,22 @@ class StateMachine {
     while(n && space(dst[n-1]))--n;
     dst[n]=0;
   }
+  uint32_t episodeId_=0;
   LoopySettings::Timing timing_;
   RunMode runMode_=RunMode::Daily;VoiceMode voiceMode_=VoiceMode::Wake;
   Presence presence_=Presence::Unknown,lastKnownPresence_=Presence::Unknown;Evidence evidence_=Evidence::Unknown;
   char task_[384]={},context_[64]={};uint32_t taskVersion_=0;
   Action queue_[QUEUE_SIZE];uint8_t head_=0,tail_=0,count_=0;uint32_t dropped_=0;
   Question questions_[QUESTION_SLOTS];uint32_t rng_=1,mutterAt_=0;
-  bool hasPresence_=false,hasEvidence_=false,inputOpen_=false,speaking_=false,speechReply_=false;
+  bool hasPresence_=false,hasEvidence_=false,receivedEvidence_=false,inputOpen_=false,speaking_=false,speechReply_=false;
   bool humanTalking_=false,awaitingTask_=false,alarm_=false,waking_=false,waitingResponse_=false;
   bool replyPreparing_=false,hostVoicePending_=false,moodCuePending_=false,moodReadyFollow_=false;
   uint32_t replyReadyAt_=0,moodUntil_=0;DailyMood dailyMood_=DailyMood::Neutral;
-  bool episode_=false,warnedEpisode_=false,hasDistraction_=false,hadHmm_=false;
+  bool episode_=false,warnedEpisode_=false,hadHmm_=false;
+  bool firmHistory_=false,recovering_=false,recentStop_=false,resumeNow_=false;
+  bool repeatAtHome_=false,freshForWave_=false;
   uint8_t warningLevel_=0;bool focusDemo_=false;
   uint32_t presenceAt_=0,evidenceAt_=0,inputAt_=0,lastHumanAt_=0,lastVoiceAt_=0,wakeAt_=0;
-  uint32_t voiceStartAt_=0,speechAt_=0,responseAt_=0,episodeAt_=0,strongAt_=0,lastDistractionAt_=0,hmmAt_=0;
+  uint32_t voiceStartAt_=0,speechAt_=0,responseAt_=0,episodeAt_=0,strongAt_=0,stoppedAt_=0,workAt_=0,hmmAt_=0;
 };
 }

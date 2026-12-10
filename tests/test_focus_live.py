@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from data_fusion.focus_decision import UNKNOWN, UNRELATED, WORK, TaskProfile
+from data_fusion.focus_decision import UNKNOWN, UNRELATED, WORK, FusionConfig, TaskProfile
 from data_fusion.focus_evidence import Evidence, _verification_sample, read_timeline
 from data_fusion.focus_live import EvidencePoller, LiveFocus
 
@@ -40,6 +40,46 @@ def browsing(seconds, *, work=False):
 
 
 class LiveSchedulerTests(unittest.TestCase):
+    def test_incremental_windows_match_full_replay_through_rollover_and_interruptions(self):
+        options = dict(start_utc=START, include_review_context=True, include_workstation=True)
+        full = LiveFocus(PROFILE, **options)
+        live = LiveFocus(PROFILE, **options, incremental=True)
+        daily_rows = []
+        for end in range(5, 201, 5):
+            if end != 115:
+                daily_rows.extend(browsing(end - 1, work=end in (105, 150)))
+            if end == 75:
+                # Same timestamp, competing tab metadata.
+                browser = browsing(end - 1, work=True)[1]
+                daily_rows.append(Evidence("other-tab", "browser", browser.observed_at,
+                                           browser.available_at, browser.kind, browser.values))
+            if end == 120:
+                # Very late duplicated export cannot change an already closed window.
+                daily_rows.extend(browsing(15, work=True))
+            stamp = at(end - 1)
+            camera = Evidence(f"camera-{end}", "camera", stamp, stamp, "camera_sample",
+                              {"status": "ok", "present": True, "person_boxes": ((.2, .1, .8, .9),)})
+            for monitor in (full, live):
+                monitor.ingest([*daily_rows, camera], received_utc=at(end - .5))
+            if end % 20:
+                self.assertEqual(live.advance(at(end)), full.advance(at(end)))
+        self.assertEqual(live.advance(at(205)), full.advance(at(205)))
+        self.assertLessEqual(len(live._originals), 3)
+        self.assertEqual(live._evidence, [])
+
+    def test_incremental_carries_unconsumed_receipts_and_no_seven_day_session_expiry(self):
+        live = LiveFocus(PROFILE, start_utc=START, config=FusionConfig(window_seconds=60), incremental=True)
+        live.ingest(browsing(59), received_utc=at(60))
+        self.assertEqual(live.advance(at(60))[0]["source_health"]["pc"]["status"], "missing")
+        live.ingest(browsing(59), received_utc=at(61))
+        self.assertEqual(live.advance(at(120))[0]["source_health"]["pc"]["status"], "stale")
+        for day in range(1, 9):
+            end = day * 86400
+            live.ingest(browsing(end - 1), received_utc=at(end - .5))
+            rows = live.advance(at(end))
+            self.assertEqual(rows[-1]["relation"], UNRELATED)
+            self.assertEqual(len(rows), 1440 if day > 1 else 1438)
+
     def setUp(self):
         self.scheduler = LiveFocus(PROFILE, start_utc=START)
 

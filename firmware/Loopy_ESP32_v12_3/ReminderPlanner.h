@@ -4,7 +4,7 @@
 #include <stddef.h>
 namespace Loopy {
 enum class ReminderKind:uint8_t {Generic,Wake,Meeting};
-enum class ReminderStatus:uint8_t {Empty,Pending,Queued,Fired,Missed,Suspended};
+enum class ReminderStatus:uint8_t {Empty,Pending,Queued,Fired,Missed,Suspended,Announcing};
 struct Reminder {
   uint32_t id=0;
   ReminderKind kind=ReminderKind::Generic;
@@ -26,11 +26,42 @@ class ReminderPlanner {
  public:
   static constexpr unsigned Capacity=8;
   static constexpr uint32_t MaxTimerSeconds=7u*24u*3600u;
-  uint32_t addRelative(uint32_t seconds,ReminderKind kind,const char*label,uint64_t nowMs,int64_t utc){
+  uint32_t addRelative(uint32_t seconds,ReminderKind kind,const char*label,uint64_t nowMs,int64_t utc,bool announce=false){
    if(!seconds||seconds>MaxTimerSeconds)return 0;
-   Reminder *r=slot();if(!r)return 0;*r=Reminder{};r->id=nextId();r->kind=kind;r->status=ReminderStatus::Pending;
-   r->monotonicDueMs=nowMs+uint64_t(seconds)*1000u;r->dueUtc=validEpoch(utc)?utc+seconds:0;
+   Reminder *r=slot();if(!r)return 0;*r=Reminder{};r->id=nextId();r->kind=kind;
+   r->status=announce?ReminderStatus::Announcing:ReminderStatus::Pending;
+   lengths_[r-items_]=seconds;
+   // Provisional UTC is only used to recover an accepted timer after a reboot.
+   r->monotonicDueMs=announce?0:nowMs+uint64_t(seconds)*1000u;r->dueUtc=validEpoch(utc)?utc+seconds:0;
    copyUtf8(r->label,sizeof(r->label),label);return r->id;
+  }
+  bool startAfterSpeech(uint32_t id,uint64_t nowMs,int64_t utc){
+   for(auto&r:items_)if(r.id==id&&r.status==ReminderStatus::Announcing){
+    const uint32_t seconds=lengths_[&r-items_];
+    r.monotonicDueMs=nowMs+uint64_t(seconds)*1000u;
+    r.dueUtc=validEpoch(utc)?utc+seconds:0;
+    r.status=ReminderStatus::Pending;
+    return true;
+   }
+   return false;
+  }
+  int64_t remaining(const Reminder&r,uint64_t nowMs,int64_t utc)const{
+   if(r.status==ReminderStatus::Announcing){
+    for(unsigned i=0;i<Capacity;++i)if(items_[i].id==r.id)return lengths_[i];
+    return -1;
+   }
+   if(r.status!=ReminderStatus::Pending)return 0;
+   if(r.wallClock)return validEpoch(utc)?(utc<r.dueUtc?r.dueUtc-utc:0):-1;
+   return nowMs<r.monotonicDueMs?int64_t((r.monotonicDueMs-nowMs+999u)/1000u):0;
+  }
+  // Show only the nearest active countdown. A clock alarm must not displace it.
+  uint32_t countdown(uint64_t nowMs,uint32_t& total)const{
+   const Reminder* next=nullptr;total=0;
+   for(const auto&r:items_)if(!r.wallClock&&r.status==ReminderStatus::Pending&&nowMs<r.monotonicDueMs&&
+      (!next||r.monotonicDueMs<next->monotonicDueMs))next=&r;
+   if(!next)return 0;
+   total=lengths_[next-items_];
+   return uint32_t(remaining(*next,nowMs,0));
   }
   uint32_t addAbsolute(int64_t dueUtc,int64_t targetUtc,ReminderKind kind,const char *label){
    if(!validEpoch(dueUtc))return 0;
@@ -55,15 +86,15 @@ class ReminderPlanner {
   }
   bool popDue(Reminder &out){for(auto &r:items_)if(r.status==ReminderStatus::Queued){r.status=ReminderStatus::Fired;out=r;return true;}return false;}
   const Reminder* entries()const{return items_;}
-  unsigned pendingCount()const{unsigned n=0;for(const auto&r:items_)if(r.status==ReminderStatus::Pending||r.status==ReminderStatus::Queued)++n;return n;}
+  unsigned pendingCount()const{unsigned n=0;for(const auto&r:items_)if(r.status==ReminderStatus::Pending||r.status==ReminderStatus::Queued||r.status==ReminderStatus::Announcing)++n;return n;}
   void restore(const Reminder* entries,unsigned count){
    for(auto&r:items_)r=Reminder{};
    lastId_=0;
    for(unsigned i=0;i<count&&i<Capacity;++i){
     Reminder r=entries[i];r.label[sizeof(r.label)-1]=0;
-    if(uint8_t(r.kind)>uint8_t(ReminderKind::Meeting)||uint8_t(r.status)>uint8_t(ReminderStatus::Suspended))continue;
+    if(uint8_t(r.kind)>uint8_t(ReminderKind::Meeting)||uint8_t(r.status)>uint8_t(ReminderStatus::Announcing))continue;
     if(r.id>lastId_)lastId_=r.id;
-    if(r.status==ReminderStatus::Pending||r.status==ReminderStatus::Queued){
+    if(r.status==ReminderStatus::Pending||r.status==ReminderStatus::Queued||r.status==ReminderStatus::Announcing){
      if(validEpoch(r.dueUtc)){r.wallClock=true;r.status=ReminderStatus::Pending;}
      else r.status=ReminderStatus::Suspended;
     }
@@ -73,8 +104,10 @@ class ReminderPlanner {
  private:
   Reminder* slot(){for(auto &r:items_)if(r.status==ReminderStatus::Empty)return &r;for(auto&r:items_)if(r.status==ReminderStatus::Fired||r.status==ReminderStatus::Missed||r.status==ReminderStatus::Suspended)return &r;return nullptr;}
   uint32_t nextId(){if(++lastId_==0)++lastId_;return lastId_;}
+  // Runtime display data only. Keep the persisted Reminder record layout unchanged.
+  uint32_t lengths_[Capacity]={};
   Reminder items_[Capacity]={};uint32_t lastId_=0;
 };
-inline const char* reminderStatusName(ReminderStatus s){switch(s){case ReminderStatus::Empty:return "empty";case ReminderStatus::Pending:return "pending";case ReminderStatus::Queued:return "queued";case ReminderStatus::Fired:return "fired";case ReminderStatus::Missed:return "missed";case ReminderStatus::Suspended:return "suspended_no_clock";}return "empty";}
+inline const char* reminderStatusName(ReminderStatus s){switch(s){case ReminderStatus::Empty:return "empty";case ReminderStatus::Announcing:case ReminderStatus::Pending:return "pending";case ReminderStatus::Queued:return "queued";case ReminderStatus::Fired:return "fired";case ReminderStatus::Missed:return "missed";case ReminderStatus::Suspended:return "suspended_no_clock";}return "empty";}
 inline const char* reminderKindName(ReminderKind k){return k==ReminderKind::Wake?"wake":k==ReminderKind::Meeting?"meeting":"generic";}
 }

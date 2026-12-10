@@ -7,10 +7,10 @@ namespace LoopyArm {
 // ===== 以后调整动作，只改这一组参数 =====
 constexpr float UP_ANGLE_DEG = 120.0f;       // 上端
 constexpr float SWING_RANGE_DEG = 90.0f;    // 幅度；下端 = 120 - 90 = 30
-constexpr uint8_t WAVE_COUNT = 5;
+constexpr uint8_t WAVE_COUNT = 4;            // 一次为完整下挥和回抬
 constexpr uint32_t LIFT_TIME_MS = 600;       // 第一次抬起
-constexpr uint32_t DOWN_TIME_MS = 450;       // 下挥：0.45 秒
-constexpr uint32_t UP_TIME_MS = 450;         // 回抬：0.45 秒，与下挥相同
+constexpr uint32_t DOWN_TIME_MS = 400;       // 下挥
+constexpr uint32_t UP_TIME_MS = DOWN_TIME_MS; // 回抬与下挥等时
 constexpr uint32_t RETURN_TIME_MS = 600;     // 最后回到 0
 constexpr uint32_t ENDPOINT_HOLD_MS = 100;   // 上下端点保持
 constexpr uint32_t HOME_HOLD_MS = 250;       // 回原位后保持，再报告完成
@@ -27,6 +27,17 @@ static_assert(LIFT_TIME_MS && DOWN_TIME_MS && UP_TIME_MS && RETURN_TIME_MS,
 struct Config {
     uint16_t minUs = 1000, maxUs = 2000;
     bool reverse = false, calibrated = false;
+};
+// Boot observation of the already commanded PWM. No measurement of shaft angle.
+struct RetainedHome {
+    uint16_t on = 0, off = 0;
+    uint8_t prescale = 0;
+    bool valid = false;
+    bool matches(const Config &c, uint8_t currentPrescale, float usPerTick) const {
+        if (!valid || !c.calibrated || on != 0 || !off || off >= 4096 ||
+            prescale < 3 || prescale != currentPrescale || !(usPerTick > 0)) return false;
+        return off == uint16_t(float(c.reverse ? c.maxUs : c.minUs) / usPerTick);
+    }
 };
 enum class Phase : uint8_t {
     Disabled, Hold, Jog, Lift, SwingDown, SwingUp, ReturnHome
@@ -120,6 +131,16 @@ public:
     }
     bool moving() const { return phase_ != Phase::Disabled && phase_ != Phase::Hold; }
 
+    bool resumeHome(const RetainedHome &prior, uint8_t prescale, float usPerTick, uint32_t now) {
+        if (enabled_ || positioned_ || phase_ != Phase::Disabled || error_[0] ||
+            !prior.matches(cfg_, prescale, usPerTick)) return false;
+        // Repeat only the previous home output. Never sweep through centre.
+        enabled_ = true;
+        angle_ = 0;
+        segment(Phase::Jog, 0, now, 0);
+        pending_ = true;
+        return true;
+    }
     bool centre(uint32_t now) {
         if (moving()) return fail("arm_busy_stop_first");
         if (enabled_ && positioned_) return jog(90, now);
@@ -154,6 +175,15 @@ public:
         segment(Phase::Lift, UP_ANGLE_DEG, now, LIFT_TIME_MS);
         return true;
     }
+    // A normal change of activity ends the gesture without losing the
+    // known commanded position. A release or a fault must never restart it.
+    bool finishAtHome(uint32_t now) {
+        if (!waving_ || !positioned_ || !enabled_ || !cfg_.calibrated) return false;
+        if (phase_ == Phase::ReturnHome) return true;
+        if (pending_) return false;
+        segment(Phase::ReturnHome, 0, now, RETURN_TIME_MS);
+        return true;
+    }
     void release() {
         enabled_ = false; positioned_ = false; waving_ = false;
         pending_ = false; settling_ = false;
@@ -163,6 +193,7 @@ public:
     // 确认的是驱动板已接受这条脉宽，不是舵机真实到位反馈。
     void outputWritten(uint16_t sentUs, uint32_t now) {
         if (!enabled_ || !pending_ || sentUs != pulse()) return;
+        positioned_ = true;
         pending_ = false; settling_ = true; holdAt_ = now;
     }
     void tick(uint32_t now) {

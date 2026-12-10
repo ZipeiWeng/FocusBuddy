@@ -14,17 +14,29 @@ import numpy as np
 from data_collection.Camera.voice_audio_capture import (
     BLOCK_FRAMES, SAMPLE_RATE, _SoundDeviceFrames, _capture_inline,
 )
-from data_collection.Camera.voice_local_transcription import _canonical_duration
+from data_collection.Camera.voice_local_transcription import MAX_LOCAL_AUDIO_SECONDS, _canonical_duration
+from data_fusion.loopy_sensevoice import boost_quiet_pcm, detect_final_voice
 
 
 _PREPARE_LIMIT = 25.
-_MAX_AUDIO = 12.
+_MAX_AUDIO = MAX_LOCAL_AUDIO_SECONDS
 _END_SILENCE = .5
+_FOCUS_END_SILENCE = 1.4
+_PHRASE_SPAN = round(.52 * SAMPLE_RATE)
+_PHRASE_PADDING = round(.34 * SAMPLE_RATE)
+# Leave room for the recorder's 550 ms pre-roll, final silence and one block.
+_PADDING_CUTOFF = round((_MAX_AUDIO - .55 - _END_SILENCE) * SAMPLE_RATE) - BLOCK_FRAMES
 _ENERGY_THRESHOLD = .003
-_ACTIVITY_GRACE = _END_SILENCE + BLOCK_FRAMES / SAMPLE_RATE
-_VAD_WINDOW_SAMPLES = round(.4 * SAMPLE_RATE)
+# Energy only schedules the neural detector. Keep the stricter threshold
+# for capture without a detector, where energy alone can open the gate.
+_VAD_ENERGY_THRESHOLD = .001
+# Silero starts fresh on each call. Give it enough history to follow weak
+# syllables but only accept a new onset within the recorder's pre-roll.
+_VAD_WINDOW_SAMPLES = round(1.28 * SAMPLE_RATE)
+_VAD_ONSET_SAMPLES = round(.4 * SAMPLE_RATE)
 _VAD_MIN_SAMPLES = round(.128 * SAMPLE_RATE)
 _VAD_STEP_SAMPLES = round(.08 * SAMPLE_RATE)
+_RESUME_GRACE = 2 * _VAD_STEP_SAMPLES
 
 
 @contextmanager
@@ -57,13 +69,19 @@ class _ReplyWindow:
     token: object
     armed_at: float
     start_wait: float
+    focus_reply: bool = False
     onset_deadline: float | None = None
     complete: bool = False
     prepared_source: object | None = None
     gate_open: bool = False
     gate_error: dict | None = None
     last_activity: float | None = None
+    endpoint_padding: float = 0.
     decoding: bool = False
+
+    @property
+    def end_silence(self):
+        return _FOCUS_END_SILENCE if self.focus_reply else _END_SILENCE
 
 
 def _capture_error(error, stage):
@@ -94,7 +112,7 @@ def configured_pc_reply_vad():
     options = VadOptions(min_speech_duration_ms=100, min_silence_duration_ms=112, speech_pad_ms=0)
 
     def last_speech_end(pcm):
-        spans = get_speech_timestamps(pcm, options, sampling_rate=SAMPLE_RATE)
+        spans = get_speech_timestamps(boost_quiet_pcm(pcm), options, sampling_rate=SAMPLE_RATE)
         return int(spans[-1]["end"]) if spans else None
 
     last_speech_end(np.zeros(_VAD_WINDOW_SAMPLES, dtype=np.float32))
@@ -142,18 +160,51 @@ def suppress_mic_noise(wav_bytes, *, quiet_tail_seconds=0.):
 class _GatedSource:
     """Keep cancellable PCM capture and report recent Silero-confirmed voice."""
 
-    def __init__(self, source, current, on_activity, speech_detector=None):
+    def __init__(self, source, current, on_activity, speech_detector=None, *, focus_reply=False, on_grace=None):
         self._source, self._current, self._on_activity = source, current, on_activity
         self._speech_detector = speech_detector
+        self._focus_reply = focus_reply
+        self._on_grace = on_grace
+        self._grace_end = 0
         self._pcm = np.empty(0, dtype=np.float32)
         self._samples_seen = self._last_check = self._last_voice_end = 0
+        self._first_voice_end = None
+        self._padding = 0
         self._last_energy = -_VAD_WINDOW_SAMPLES
 
     def __getattr__(self, attribute):
         return getattr(self._source, attribute)
 
-    def last_speech_frame(self):
-        return self._last_voice_end
+    def capture_boundary(self):
+        # Retain weak trailing syllables and leave time for the next onset
+        # check during a phrase. Only real VAD detections update last_activity.
+        elapsed = self._samples_seen - self._last_voice_end
+        limit = round(_END_SILENCE * SAMPLE_RATE)
+        if elapsed < limit:
+            return self._last_voice_end
+        # A short first word can be followed by a pause and a new onset
+        # just before the deadline. Give Silero at most two more checks.
+        # Never open a turn or move the speech timestamp on energy alone.
+        if (self._last_voice_end and not self._focus_reply and not self._padding
+                and self._speech_detector is not None and elapsed < limit + _RESUME_GRACE):
+            if not self._grace_end and self._late_onset(elapsed, limit):
+                self._grace_end = self._last_voice_end + limit + _RESUME_GRACE
+                if self._on_grace:
+                    self._on_grace(_RESUME_GRACE / SAMPLE_RATE)
+            if self._samples_seen < self._grace_end:
+                return self._last_voice_end + _RESUME_GRACE
+        return self._last_voice_end + self._padding
+
+    def _late_onset(self, elapsed, limit):
+        # Use the same interval on every check, so background noise cannot
+        # renew the grace. Reject isolated taps and steady fan noise.
+        tail = self._pcm[-elapsed:][:limit]
+        if len(tail) < limit:
+            return False
+        baseline = float(np.std(tail[limit // 5:limit // 2]))
+        blocks = tail[-4 * BLOCK_FRAMES:].reshape(4, BLOCK_FRAMES)
+        active = blocks.std(axis=1) > max(_VAD_ENERGY_THRESHOLD, 3. * baseline)
+        return np.count_nonzero(active) >= 3
 
     def read(self, timeout):
         if not self._current():
@@ -166,10 +217,10 @@ class _GatedSource:
     def _observe(self, pcm):
         self._samples_seen += len(pcm)
         self._pcm = np.concatenate((self._pcm, pcm))[-_VAD_WINDOW_SAMPLES:]
-        if float(np.std(pcm)) >= _ENERGY_THRESHOLD:
+        if float(np.std(pcm)) >= _VAD_ENERGY_THRESHOLD:
             self._last_energy = self._samples_seen
         if (len(self._pcm) < _VAD_MIN_SAMPLES or self._samples_seen - self._last_check < _VAD_STEP_SAMPLES or
-                self._samples_seen - self._last_energy >= _VAD_WINDOW_SAMPLES):
+                (not self._last_voice_end and self._samples_seen - self._last_energy >= _VAD_ONSET_SAMPLES)):
             return
         self._last_check = self._samples_seen
         try:
@@ -181,10 +232,20 @@ class _GatedSource:
         if end is None:
             return
         age_samples = len(self._pcm) - end
+        if not self._last_voice_end and age_samples >= _VAD_ONSET_SAMPLES:
+            return
         voice_end = self._samples_seen - age_samples
         if voice_end > self._last_voice_end:
             self._last_voice_end = voice_end
-            self._on_activity(age_samples / SAMPLE_RATE)
+            self._grace_end = 0
+            if self._first_voice_end is None:
+                self._first_voice_end = voice_end
+            span = voice_end - self._first_voice_end
+            # A focus question already allows a longer pause, including
+            # after a single-word opening such as "yes, ... because ...".
+            if not self._focus_reply and span >= _PHRASE_SPAN:
+                self._padding = min(_PHRASE_PADDING, max(0, _PADDING_CUTOFF - span))
+            self._on_activity(age_samples / SAMPLE_RATE, self._padding / SAMPLE_RATE)
 
 
 class PCReplyCapture:
@@ -212,14 +273,16 @@ class PCReplyCapture:
         self._worker = None
         self._closed = False
 
-    def arm(self, token, *, start_wait_seconds=10.):
+    def arm(self, token, *, start_wait_seconds=10., focus_reply=False):
+        if type(focus_reply) is not bool:
+            raise ValueError("focus_reply must be a boolean")
         if (token is None or type(start_wait_seconds) not in (int, float) or
                 not math.isfinite(start_wait_seconds) or not 0 < start_wait_seconds <= 10.):
             raise ValueError("A reply needs a token and at most ten seconds to speak")
         with self._condition:
             if self._closed or (self._window and self._window.token == token):
                 return False
-            self._window = _ReplyWindow(token, time.monotonic(), start_wait_seconds)
+            self._window = _ReplyWindow(token, time.monotonic(), start_wait_seconds, focus_reply=focus_reply)
             self._pending = None
             if self._worker is None:
                 self._worker = Thread(target=self._run, name="loopy-pc-reply", daemon=True)
@@ -246,9 +309,21 @@ class PCReplyCapture:
     def speech_in_progress(self):
         """Keep playback clear of recent locally confirmed human speech."""
         with self._condition:
+            if self._pending is not None:
+                decoded = self._pending.get("transcription") or {}
+                return bool(decoded.get("speech_detected") or
+                            (decoded.get("status") == "local_ai_transcribed" and decoded.get("text")))
             window = self._window
             return bool(window and not window.complete and (window.decoding or
-                (window.last_activity is not None and time.monotonic() - window.last_activity < _ACTIVITY_GRACE)))
+                (window.last_activity is not None and
+                 time.monotonic() - window.last_activity <
+                 window.end_silence + window.endpoint_padding + BLOCK_FRAMES / SAMPLE_RATE)))
+
+    @property
+    def decoding_reply(self):
+        """Complete, VAD-verified utterance awaiting local transcription."""
+        with self._condition:
+            return bool(self._window and self._window.decoding)
 
     def poll(self):
         with self._condition:
@@ -272,10 +347,16 @@ class PCReplyCapture:
         with self._condition:
             return self._window is window and not self._closed
 
-    def _mark_activity(self, window, age_seconds):
+    def _mark_activity(self, window, age_seconds, padding_seconds):
         with self._condition:
             if self._window is window:
                 window.last_activity = time.monotonic() - age_seconds
+                window.endpoint_padding = padding_seconds
+
+    def _hold_endpoint(self, window, padding_seconds):
+        with self._condition:
+            if self._window is window and window.last_activity is not None:
+                window.endpoint_padding = padding_seconds
 
     def _record(self, window):
         """Prepare under the shared mic lock; release it before recognition."""
@@ -321,15 +402,17 @@ class PCReplyCapture:
                     finally:
                         window.prepared_source = None
                 gated = _GatedSource(source, lambda: self._current(window),
-                    lambda age: self._mark_activity(window, age), self._speech_detector)
+                    lambda age, padding: self._mark_activity(window, age, padding), self._speech_detector,
+                    focus_reply=window.focus_reply, on_grace=lambda seconds: self._hold_endpoint(window, seconds))
                 options = dict(max_seconds=_MAX_AUDIO, start_wait_seconds=remaining,
-                    silence_after_seconds=_END_SILENCE, energy_threshold=_ENERGY_THRESHOLD,
+                    silence_after_seconds=window.end_silence,
+                    energy_threshold=_VAD_ENERGY_THRESHOLD if self._speech_detector is not None else _ENERGY_THRESHOLD,
                     ready_tone=False, device=self._device, local_only=True)
                 # Start with a low threshold, then let normal VAD adapt during
                 # quiet input. Calibrating after opening would clip early words.
                 stage = "capture"
                 return self._capture(options, prepared_source=gated, precalibrated_noise=0.,
-                    last_speech_frame=gated.last_speech_frame if self._speech_detector is not None else None)
+                    last_speech_frame=gated.capture_boundary if self._speech_detector is not None else None)
         except Exception as error:
             if stage == "stream_open" and source is not None:
                 stage = getattr(source, "failure_stage", stage)
@@ -340,6 +423,7 @@ class PCReplyCapture:
     def _process(self, window):
         sample = self._record(window)
         captured_at = time.monotonic()
+        speech_ended_at = window.last_activity
         status, transcription = sample["status"], None
         quality = sample.get("quality") or {}
         if status == "captured" and self._current(window):
@@ -348,7 +432,7 @@ class PCReplyCapture:
                 status = "truncated"
             else:
                 try:
-                    # The recorder keeps 150 ms from the trailing quiet.
+                    # The recorder leaves 150 ms of quiet after the padded endpoint.
                     wav = suppress_mic_noise(sample["wav_bytes"], quiet_tail_seconds=.15)
                 except Exception as error:
                     sample = _capture_error(error, "noise_filter")
@@ -356,7 +440,8 @@ class PCReplyCapture:
             if status == "captured" and self._speech_detector is not None:
                 try:
                     pcm = np.frombuffer(wav, dtype="<i2", offset=44).astype(np.float32) / 32768.
-                    if _voice_end(self._speech_detector, pcm) is None:
+                    end, _ = detect_final_voice(lambda audio: _voice_end(self._speech_detector, audio), pcm)
+                    if end is None:
                         status = "no_speech"
                 except Exception as error:
                     sample = _capture_error(error, "local_voice_activity")
@@ -373,7 +458,7 @@ class PCReplyCapture:
                         window.decoding = False
                         window.last_activity = None
         return {"token": window.token, "capture_status": status, "transcription": transcription,
-            "captured_at": captured_at, "decoded_at": time.monotonic(),
+            "speech_ended_at": speech_ended_at, "captured_at": captured_at, "decoded_at": time.monotonic(),
             "error_type": sample.get("error_type") or quality.get("error_type"),
             "failure_stage": sample.get("failure_stage") or quality.get("failure_stage"),
             "numeric_error_code": sample.get("numeric_error_code", quality.get("numeric_error_code"))}

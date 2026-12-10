@@ -125,7 +125,7 @@ class LoopyClient:
 
     def play(self, wav, *, revision, purpose, reply=False, context=None):
         if (not 46 <= len(wav) <= MAX_WAV_BYTES or wav[:4] != b"RIFF" or wav[8:12] != b"WAVE" or
-                purpose not in ("chat", "clarification", "control")):
+                purpose not in ("chat", "clarification", "control", "alarm")):
             raise ValueError("Invalid Loopy audio payload")
         boundary = uuid4().hex
         parts = []

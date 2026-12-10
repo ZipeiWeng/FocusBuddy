@@ -29,7 +29,7 @@ Loopy::ReminderPlanner reminders;
 LoopyBridge::Journal journal;
 bool prefsReady=false,storageOK=true,networkConfigured=false,webReady=false;
 bool audioEnabled=RobotConfig::ENABLE_SPEAKER_TONES;
-uint32_t lastWiFiRetry=0,alarmStarted=0,lastAlarmVoice=0,lastAlarmWave=0;
+uint32_t lastWiFiRetry=0,alarmStarted=0,lastAlarmVoice=0;
 constexpr uint32_t ALARM_MAX_MS=60000,ALARM_VOICE_GAP_MS=12000;
 Loopy::Reminder activeReminder;
 Loopy::Phrase pendingAlarmPhrase=Loopy::Phrase::None;
@@ -46,13 +46,19 @@ uint32_t submittedAt=0,currentSpeechSeq=0,acceptedSpeechEpoch=0;
 uint32_t lastHandledRecording=0;
 bool bridgeSeen=false,pcASR=false,pcWake=false,pcChat=false,hostMotionAllowed=false,boardWake=false,hostVoicePending=false;uint32_t bridgeAt=0;
 inline bool autoMotionAllowed(uint32_t now){return hostMotionAllowed&&bridgeSeen&&uint32_t(now-bridgeAt)<15000;}
+bool hostReturnAllowed=false;
+inline Loopy::ArmIntent armIntent(const Loopy::Snapshot &s,uint32_t now){
+ const bool canWave=autoMotionAllowed(now);
+ const bool canReturn=hostReturnAllowed&&bridgeSeen&&uint32_t(now-bridgeAt)<15000;
+ return Loopy::focusArmIntent(s,canWave,canReturn);
+}
 inline bool boardWakeEnabled(uint32_t now){return boardWake&&pcASR&&bridgeSeen&&uint32_t(now-bridgeAt)<15000;}
 String serialLine;
 Loopy::MicTestSession micTest;
 uint32_t touchDownSeen=0,touchSingleCount=0,touchDoubleCount=0,lastTouchAt=0;
 uint8_t lastTouchSide=0;
 const char* lastTouchGesture="none";
-enum class WaveOrigin:uint8_t {None,Manual,Focus,Alarm};
+enum class WaveOrigin:uint8_t {None,Manual,Focus};
 WaveOrigin waveOrigin=WaveOrigin::None;
 bool reactionTestActive=false;
 uint32_t reactionTestAt=0;
@@ -165,12 +171,14 @@ inline void rememberRequest(){
  auto&r=recent[recentAt++%12];Loopy::copyUtf8(r.id,sizeof(r.id),id.c_str());r.hash=h;r.at=millis();
 }
 inline void ok(){rememberRequest();sendJSON(200,"{\"ok\":true,\"queued\":true}");}
-inline bool queueSpeech(Loopy::Phrase phrase,bool reply,Loopy::SpeechPurpose purpose=Loopy::SpeechPurpose::Fixed){
+inline bool queueSpeech(Loopy::Phrase phrase,bool reply,Loopy::SpeechPurpose purpose=Loopy::SpeechPurpose::Fixed,uint32_t countdownId=0){
  if(noiseCalibrationBusy()){log("speech_suppressed","environment-noise calibration");return false;}
  if(!audioEnabled){log("speech_muted",Loopy::phraseText(phrase));return false;}
  if(speechCount>=8){log("speech_dropped","speech queue full");return false;}
  if(purpose==Loopy::SpeechPurpose::Fixed&&(phrase==Loopy::Phrase::AlarmWake||phrase==Loopy::Phrase::AlarmMeeting||phrase==Loopy::Phrase::AlarmGeneric))purpose=Loopy::SpeechPurpose::Alarm;
- speechQueue[(speechHead+speechCount)%8]=Loopy::speechContext(state.snapshot(millis()),phrase,reply,purpose);++speechCount;return true;
+ auto& request=speechQueue[(speechHead+speechCount)%8];
+ request=Loopy::speechContext(state.snapshot(millis()),phrase,reply,purpose);
+ request.countdownId=countdownId;++speechCount;return true;
 }
 inline void cancelPlayback(){
  speechOutstanding=false;currentReply=false;currentSpeechSeq=0;
@@ -215,12 +223,15 @@ inline void noiseCalibrationTick(){
  }else noiseRequestPending=false;
  LoopyAudio::setCaptureEnabled(false);LoopyAudio::setPurr(false);log("noise_calibration_request_timeout");
 }
-inline void stopAlarm(){
+inline void stopAlarm(bool globalStop=false){
+ if(state.snapshot(millis()).alarmActive)LoopyHardware::touch.dismissAlarm(millis());
  cancelNoiseCalibration("global stop");
  if(reactionTestActive){reactionTestActive=false;reactionTestPhase="stopped";}
  if(micTest.active())micTest.cancel(millis());
- state.stopAlarm(millis());stopSpeech();LoopyAudio::setAlarm(false);LoopyHardware::stopWave();activeReminder=Loopy::Reminder{};alarmStarted=0;
- waveOrigin=WaveOrigin::None;pendingAlarmPhrase=Loopy::Phrase::None;
+ state.stopAlarm(millis());stopSpeech();LoopyAudio::setAlarm(false);
+ // Audio dismissal must not interrupt a return already in progress.
+ if(globalStop){LoopyHardware::emergencyStop();waveOrigin=WaveOrigin::None;}
+ activeReminder=Loopy::Reminder{};alarmStarted=0;pendingAlarmPhrase=Loopy::Phrase::None;
  log("alarm_stopped");
 }
 inline void tap(bool twice){
@@ -229,7 +240,7 @@ inline void tap(bool twice){
  if(micTest.active())micTest.leave(millis());
  stopSpeech();
  if(LoopyHardware::waving){LoopyHardware::emergencyStop();waveOrigin=WaveOrigin::None;log("arm_stopped_by_touch");}
- if(state.snapshot(millis()).alarmActive)stopAlarm();
+ if(state.snapshot(millis()).alarmActive){stopAlarm();return;}
  // An explicit touch ends the held "nobody here" simulation, otherwise its
  // next two-second heartbeat would put the robot back to sleep mid-input.
  if(demo&&demoPresence==Loopy::Presence::Absent){
@@ -241,7 +252,7 @@ inline void tap(bool twice){
 }
 inline bool startMicTest(bool automatic=true){
  const auto a=LoopyAudio::status();if(noiseCalibrationBusy()||!a.micReady||!a.captureAvailable)return false;
- stopAlarm();state.cancelInput(millis());LoopyAudio::setCaptureEnabled(false);LoopyAudio::setPurr(false);
+ stopAlarm(true);state.cancelInput(millis());LoopyAudio::setCaptureEnabled(false);LoopyAudio::setPurr(false);
  micTest.start(millis(),a.recordingSeq,automatic);
  if(audioEnabled)LoopyAudio::playCue(Loopy::Cue::Listen);
  log("mic_test_started","wait for the ready indicator, then speak");return true;
@@ -280,16 +291,18 @@ inline void processActions(){
    }
    if(a.cue==Loopy::Cue::Alarm)LoopyAudio::setAlarm(true);else LoopyAudio::playCue(a.cue);break;
    case Loopy::ActionType::Wave:{
-    if(a.value&&!autoMotionAllowed(millis())){log("auto_motion_guarded");break;}
-    if(waveOrigin==WaveOrigin::Manual&&!a.value)break;
+    if(a.value!=1){log("stale_gesture_dropped");break;}
+    if(!autoMotionAllowed(millis())){log("auto_motion_guarded");break;}
     const auto current=state.snapshot(millis());
-    const bool valid=!a.value||(a.value==2?current.alarmActive:
-     current.runMode==Loopy::RunMode::Focus&&current.presence==Loopy::Presence::Present&&
-     current.evidenceFresh&&current.evidence==Loopy::Evidence::Unrelated);
+    const bool valid=armIntent(current,millis())==Loopy::ArmIntent::Wave&&a.waveEpisode==current.episodeId;
     if(valid){
-     if(LoopyHardware::startWave(millis(),a.value)){
-      waveOrigin=!a.value?WaveOrigin::None:a.value==2?WaveOrigin::Alarm:WaveOrigin::Focus;
-      log("reminder_gesture",a.value?"configured non-contact waves":"stopped");
+     if(LoopyHardware::waving&&waveOrigin==WaveOrigin::Focus){
+      // Rapid relapse during a return stroke. Let the current group reach home first.
+      state.deferFocusWave();break;
+     }
+     if(LoopyHardware::startWave(millis())){
+      waveOrigin=WaveOrigin::Focus;
+      log("reminder_gesture","configured non-contact waves");
      }else log("arm_not_started",LoopyHardware::armStatus().lastError);
     }
     else log("stale_gesture_dropped");break;
@@ -309,7 +322,7 @@ inline void processActions(){
  }
 }
 inline void processAudio(){
- if(speechOutstanding&&!Loopy::speechStillRelevant(currentSpeechContext,state.snapshot(millis()))){cancelPlayback();log("stale_speech_cancelled");}
+ if(speechOutstanding&&!Loopy::speechStillRelevant(currentSpeechContext,state.snapshot(millis()),currentSpeechSeq!=0)){cancelPlayback();log("stale_speech_cancelled");}
  LoopyAudio::Event e;unsigned n=0;
  while(n++<32&&LoopyAudio::popEvent(e)){
   if(noiseCalibrationBusy()&&(e.type==LoopyAudio::EventType::VoiceStart||e.type==LoopyAudio::EventType::VoiceEnd||e.type==LoopyAudio::EventType::UtteranceReady))continue;
@@ -350,7 +363,7 @@ inline void processAudio(){
   }
  }
  const auto a=LoopyAudio::status();
- if(speechOutstanding&&!a.speaking&&!a.queuedSpeech&&uint32_t(millis()-submittedAt)>3000){speechOutstanding=false;state.onSpeechEnd(millis(),false);log("speech_start_timeout");}
+ if(speechOutstanding&&!a.speaking&&!a.queuedSpeech&&uint32_t(millis()-submittedAt)>3000){speechOutstanding=false;currentSpeechSeq=0;state.onSpeechEnd(millis(),false);log("speech_start_timeout");}
  if(!noiseCalibrationBusy()&&!micTest.active()&&!speechOutstanding&&!a.speaking&&!a.queuedSpeech&&speechCount){
   const auto r=speechQueue[speechHead];speechHead=(speechHead+1)%8;--speechCount;
   if(!Loopy::speechStillRelevant(r,state.snapshot(millis()))){log("stale_speech_dropped");return;}
@@ -360,13 +373,22 @@ inline void processAudio(){
 }
 inline void updateOutputs(){
  const auto s=state.snapshot(millis());
+ uint32_t total=0;
+ const uint32_t remaining=s.alarmActive?0:reminders.countdown(uptimeMs(),total);
+ FocusBuddyEyes::queueCountdown(remaining,total);
  Loopy::Face wanted=s.face;
  if(micTest.active())wanted=micTest.captureRequested()?Loopy::Face::Listening:
   micTest.phase==Loopy::MicTestPhase::Complete?Loopy::Face::Happy:Loopy::Face::Daily;
  if(reactionTestActive)wanted=Loopy::Face::Angry;
  const bool playfulWave=waveOrigin==WaveOrigin::Manual&&!reactionTestActive;
  wanted=Loopy::waveDisplayFace(wanted,LoopyHardware::waving,playfulWave);
- if(!faceSent||lastFace!=wanted){if(FocusBuddyEyes::queueFace(wanted)){lastFace=wanted;faceSent=true;}}
+ static Loopy::RunMode displayMode=Loopy::RunMode::Daily;
+ static bool displaySpeaking=false;
+ if(!faceSent||lastFace!=wanted||displayMode!=s.runMode||displaySpeaking!=s.speaking){
+  if(FocusBuddyEyes::queueFace(wanted,s.runMode,s.speaking)){
+   lastFace=wanted;displayMode=s.runMode;displaySpeaking=s.speaking;faceSent=true;
+  }
+ }
  const uint32_t now=millis();const auto a=LoopyAudio::status();
  const bool awaitingLocalTranscript=bridgeSeen&&pcASR&&uint32_t(now-bridgeAt)<15000&&LoopyAudio::recordingInfo().ready;
  const bool wakeMonitor=!s.replyPreparing&&boardWakeEnabled(now)&&a.speechVad&&a.vadReady&&!s.listening&&!micTest.active()&&!speechOutstanding&&!a.speaking&&!s.alarmActive;
@@ -377,7 +399,21 @@ inline void updateOutputs(){
  LoopyAudio::setPurr(audioEnabled&&!noiseCalibrationBusy()&&!micTest.active()&&!reactionTestActive&&s.face==Loopy::Face::Asleep&&!capture&&!s.alarmActive);
  LoopyAudio::setAlarm(audioEnabled&&!noiseCalibrationBusy()&&s.alarmActive);
 }
+inline bool announcingCountdown(uint32_t id){
+ if(speechOutstanding&&currentSpeechContext.countdownId==id)return true;
+ for(unsigned j=0;j<speechCount;++j)if(speechQueue[(speechHead+j)%8].countdownId==id)return true;
+ return false;
+}
 inline void updateReminders(){
+ // processAudio runs first. Start on the first tick after this timer's own
+ // acknowledgement ends. A muted, cancelled or failed clip cannot stall it.
+ for(unsigned i=0;i<Loopy::ReminderPlanner::Capacity;++i){
+  const auto&r=reminders.entries()[i];
+  if(r.status==Loopy::ReminderStatus::Announcing&&!announcingCountdown(r.id)&&
+     reminders.startAfterSpeech(r.id,uptimeMs(),utcNow())){
+   log("countdown_started",String(r.id).c_str());save();
+  }
+ }
  if(reminders.tick(uptimeMs(),utcNow()))save();
  const uint32_t now=millis();auto s=state.snapshot(now);
  if(!s.alarmActive){
@@ -386,7 +422,7 @@ inline void updateReminders(){
    if(interruptedCalibration)cancelNoiseCalibration("alarm due");
    if(reactionTestActive){reactionTestActive=false;reactionTestPhase="stopped";LoopyHardware::emergencyStop();waveOrigin=WaveOrigin::None;stopSpeech();log("reaction_test_interrupted_by_alarm");}
    if(micTest.active()){micTest.leave(now);stopSpeech();LoopyAudio::setCaptureEnabled(false);log("mic_test_interrupted_by_alarm");}
-   activeReminder=r;alarmStarted=now;lastAlarmVoice=interruptedCalibration?now-ALARM_VOICE_GAP_MS:now;lastAlarmWave=interruptedCalibration?now-15000u:now;state.startAlarm(now);processActions();
+   activeReminder=r;alarmStarted=now;lastAlarmVoice=interruptedCalibration?now-ALARM_VOICE_GAP_MS:now;state.startAlarm(now);processActions();
    const Loopy::Phrase p=r.kind==Loopy::ReminderKind::Wake?Loopy::Phrase::AlarmWake:
     (r.kind==Loopy::ReminderKind::Meeting&&Loopy::validEpoch(utcNow())&&r.targetUtc-utcNow()>=570&&r.targetUtc-utcNow()<=630?Loopy::Phrase::AlarmMeeting:Loopy::Phrase::AlarmGeneric);
    if(interruptedCalibration)pendingAlarmPhrase=p;else state.requestSpeech(p,now,false);save();log("reminder_due",r.label);
@@ -400,7 +436,6 @@ inline void updateReminders(){
   if(uint32_t(now-lastAlarmVoice)>=ALARM_VOICE_GAP_MS&&!s.speaking&&!speechCount&&!speechOutstanding){
    lastAlarmVoice=now;state.requestSpeech(activeReminder.kind==Loopy::ReminderKind::Wake?Loopy::Phrase::AlarmWake:Loopy::Phrase::AlarmGeneric,now,false);
   }
-  if(autoMotionAllowed(now)&&uint32_t(now-lastAlarmWave)>=15000){lastAlarmWave=now;if(LoopyHardware::startWave(now,2))waveOrigin=WaveOrigin::Alarm;}
  }
 }
 inline void updateDemo(){
@@ -422,7 +457,7 @@ inline String stateJSON(){
   ",\"alarm_active\":"+jb(s.alarmActive)+",\"alarm_label\":"+jsonQuote(activeReminder.label)+",\"demo\":"+jb(demo)+",\"demo_presence\":"+jsonQuote(presenceName(demoPresence))+
   ",\"demo_evidence\":"+jsonQuote(Loopy::evidenceName(demoEvidence))+",\"clock_ready\":"+jb(Loopy::validEpoch(utcNow()))+",\"utc\":"+String((long long)utcNow())+
   ",\"storage_ok\":"+jb(storageOK)+",\"servo_ready\":"+jb(LoopyHardware::servoReady)+",\"servo_waving\":"+jb(LoopyHardware::waving)+
-  ",\"eyes_ready\":"+jb(eyes.displayReady)+",\"display_face\":"+jsonQuote(Loopy::faceName(static_cast<Loopy::Face>(eyes.face)))+",\"look_around_override\":"+jb(eyes.lookAroundOverride)+",\"frames_drawn\":"+String(eyes.framesDrawn)+",\"frame_last_ms\":"+String(eyes.lastUpdateUs/1000.0f,2)+
+  ",\"focus_return_home_v1\":true,\"mode_visuals_v2\":true,\"alarm_touch_stops_only\":true,\"eyes_ready\":"+jb(eyes.displayReady)+",\"display_face\":"+jsonQuote(Loopy::faceName(static_cast<Loopy::Face>(eyes.face)))+",\"look_around_override\":"+jb(eyes.lookAroundOverride)+",\"frames_drawn\":"+String(eyes.framesDrawn)+",\"frame_last_ms\":"+String(eyes.lastUpdateUs/1000.0f,2)+
   ",\"pc_connected\":"+String(jb(pcFresh))+",\"wake_word_ready\":"+jb((pcFresh&&pcWake)||(boardWakeEnabled(now)&&a.micReady&&a.speechVad&&a.vadReady))+",\"asr_ready\":"+jb(pcFresh&&pcASR)+",\"chat_api_ready\":"+jb(pcFresh&&pcChat)+",\"capability_source\":\"pc_reported\",\"half_duplex\":true,\"audio\":{\"enabled\":"+String(jb(audioEnabled))+",\"mic_ready\":"+jb(a.micReady)+",\"speaker_ready\":"+jb(a.ampReady)+
   ",\"capture_available\":"+jb(a.captureAvailable)+",\"recording\":"+jb(a.recording)+",\"rms\":"+String(a.micRms)+",\"peak\":"+String(a.micPeak)+",\"vad_threshold\":"+String(a.vadThreshold)+
   ",\"vad_floor\":"+String(a.vadFloor)+",\"speaker_gain\":"+String(a.speakerGainPercent)+",\"mic_gain\":"+String(a.micGainPercent)+",\"recording_gain\":"+String(a.recordingGainPercent)+
@@ -451,13 +486,13 @@ inline String stateJSON(){
   ",\"phase\":"+jsonQuote(Loopy::micTestPhaseName(micTest.phase))+",\"id\":"+String(micTest.id)+",\"recording_seq\":"+String(micTest.recordingSeq)+
   ",\"remaining_ms\":"+String(micTest.remainingMs(now))+",\"elapsed_ms\":"+String(uint32_t(now-micTest.phaseAt))+",\"failure\":"+jsonQuote(micTest.failure)+",\"auto_replay\":"+jb(micTest.autoReplay)+
   "},\"arm\":{\"calibrated\":"+jb(arm.config.calibrated)+",\"enabled\":"+jb(arm.enabled)+",\"positioned\":"+jb(arm.positioned)+",\"moving\":"+jb(arm.moving)+",\"waving\":"+jb(arm.waving)+
-  ",\"phase\":"+jsonQuote(LoopyArm::phaseName(arm.phase))+",\"angle_deg\":"+String(arm.angleDeg,1)+",\"pulse_us\":"+String(arm.pulseUs)+",\"completed_swings\":"+String(arm.completedSwings)+",\"total_swings\":"+String(arm.totalSwings)+
+  ",\"resume_home_available\":"+jb(LoopyHardware::canResumeHome())+",\"phase\":"+jsonQuote(LoopyArm::phaseName(arm.phase))+",\"angle_deg\":"+String(arm.angleDeg,1)+",\"pulse_us\":"+String(arm.pulseUs)+",\"completed_swings\":"+String(arm.completedSwings)+",\"total_swings\":"+String(arm.totalSwings)+
   ",\"min_us\":"+String(arm.config.minUs)+",\"max_us\":"+String(arm.config.maxUs)+",\"reverse\":"+jb(arm.config.reverse)+",\"last_error\":"+jsonQuote(arm.lastError)+
   "},\"reaction_test\":{\"active\":"+jb(reactionTestActive)+",\"elapsed_ms\":"+String(uint32_t(now-reactionTestAt))+",\"phase\":"+jsonQuote(reactionTestPhase)+",\"requires_calibration\":true},\"reminders\":[";bool comma=false;
  for(unsigned i=0;i<Loopy::ReminderPlanner::Capacity;++i){const auto&r=reminders.entries()[i];if(r.status==Loopy::ReminderStatus::Empty)continue;if(comma)out+=',';comma=true;
-  int64_t remain=r.wallClock?(Loopy::validEpoch(utcNow())?r.dueUtc-utcNow():-1):int64_t(r.monotonicDueMs/1000)-int64_t(uptimeMs()/1000);
+  const int64_t remain=reminders.remaining(r,uptimeMs(),utcNow());
   out+="{\"id\":"+String(r.id)+",\"kind\":"+jsonQuote(Loopy::reminderKindName(r.kind))+",\"label\":"+jsonQuote(r.label)+",\"status\":"+jsonQuote(Loopy::reminderStatusName(r.status))+
-   ",\"due_utc\":"+String((long long)r.dueUtc)+",\"remaining_seconds\":"+String((long long)remain)+"}";
+   ",\"starting\":"+jb(r.status==Loopy::ReminderStatus::Announcing)+",\"due_utc\":"+String((long long)r.dueUtc)+",\"remaining_seconds\":"+String((long long)remain)+"}";
  }
  out+="]}";return out;
 }
@@ -571,14 +606,17 @@ inline void handleTimer(){
  const String kind=server.arg("kind");Loopy::ReminderKind k=Loopy::ReminderKind::Generic;
  if(kind=="wake")k=Loopy::ReminderKind::Wake;else if(kind=="meeting")k=Loopy::ReminderKind::Meeting;else if(kind.length()&&kind!="generic"){error(400,"bad_reminder_kind");return;}
  uint32_t id=0;uint64_t n;
- if(server.hasArg("seconds")){if(!number(server.arg("seconds"),n)||n>Loopy::ReminderPlanner::MaxTimerSeconds||!n){error(400,"timer_seconds_out_of_range");return;}id=reminders.addRelative(uint32_t(n),k,server.arg("label").c_str(),uptimeMs(),utcNow());}
+ if(server.hasArg("seconds")){if(!number(server.arg("seconds"),n)||n>Loopy::ReminderPlanner::MaxTimerSeconds||!n){error(400,"timer_seconds_out_of_range");return;}id=reminders.addRelative(uint32_t(n),k,server.arg("label").c_str(),uptimeMs(),utcNow(),true);}
  else{uint64_t target=0;if(!number(server.arg("due_utc"),n)||!Loopy::validEpoch(int64_t(n))){error(400,"bad_due_utc");return;}
   if(server.hasArg("target_utc")&&(!number(server.arg("target_utc"),target)||!Loopy::validEpoch(int64_t(target)))){error(400,"bad_target_utc");return;}
   if(!Loopy::validEpoch(utcNow())){error(409,"clock_not_ready_sync_clock_first");return;}
   if(int64_t(n)<=utcNow()){error(400,"reminder_must_be_in_future");return;}
   id=reminders.addAbsolute(int64_t(n),int64_t(target),k,server.arg("label").c_str());
  }
- if(!id){error(409,"reminder_slots_full");return;}save();state.requestSpeech(Loopy::Phrase::TimerSet,millis(),false);log("timer_created",server.arg("label").c_str());rememberRequest();sendJSON(200,"{\"ok\":true,\"id\":"+String(id)+"}");
+ if(!id){error(409,"reminder_slots_full");return;}
+ if(server.hasArg("seconds"))queueSpeech(Loopy::Phrase::TimerSet,false,Loopy::SpeechPurpose::Fixed,id);
+ else state.requestSpeech(Loopy::Phrase::TimerSet,millis(),false);
+ save();log("timer_created",server.arg("label").c_str());rememberRequest();sendJSON(200,"{\"ok\":true,\"id\":"+String(id)+"}");
 }
 inline void handleClock(){
  if(!auth())return;uint64_t n;if(!number(server.arg("utc"),n)||!Loopy::validEpoch(int64_t(n))){error(400,"invalid_epoch");return;}
@@ -661,7 +699,24 @@ inline void handleArm(){
  bool accepted=false;
  if(action=="centre")accepted=LoopyHardware::centreArm(now);
  else if(action=="home")accepted=LoopyHardware::homeArm(now);
- else if(action=="wave")accepted=LoopyHardware::startWave(now,1);
+ else if(action=="resume_hold"||action=="confirm_home"){
+  const auto s=state.snapshot(now);
+  if(server.arg("stream_id")!=String(journal.streamId())||s.alarmActive||s.warningLevel||
+     s.evidence==Loopy::Evidence::Unrelated||LoopyHardware::armStatus().moving||demo||micTest.active()){
+   error(409,"arm_not_idle");return;
+  }
+  if(action=="resume_hold"){
+   if(!bridgeSeen||uint32_t(now-bridgeAt)>=15000||!s.presenceFresh||s.presence!=Loopy::Presence::Present||
+      s.speaking||s.processing||s.listening||!LoopyHardware::resumeHome()){
+    error(409,"arm_hold_unavailable");return;
+   }
+   log("arm_hold_restored","retained home output");
+  }else if(server.arg("clear")!="1"||!LoopyHardware::confirmAndHome(now)){
+   error(409,"arm_home_unavailable");return;
+  }
+  waveOrigin=WaveOrigin::Manual;ok();return;
+ }
+ else if(action=="wave"){error(409,"focus_warning_only");return;}
  else if(action=="jog"){
   const String s=server.arg("angle");char* tail=nullptr;const float angle=strtof(s.c_str(),&tail);
   if(!s.length()||s.length()>16||tail==s.c_str()||*tail||!isfinite(angle)||angle<0||angle>180){error(400,"angle_range_0_180");return;}
@@ -678,15 +733,7 @@ inline void handleReactionTest(){
  }
  if(replayCheck())return;
  if(action!="start"){error(400,"bad_reaction_test_action");return;}
- if(noiseCalibrationBusy()){error(409,"noise_calibration_busy");return;}
- if(state.snapshot(millis()).alarmActive){error(409,"stop_alarm_first");return;}
- if(!LoopyHardware::servoReady||!RobotConfig::ENABLE_SERVO_MOVES){error(503,"servo_not_available");return;}
- if(!LoopyHardware::startWave(millis(),1)){error(409,LoopyHardware::armStatus().lastError);return;}
- if(micTest.active())micTest.leave(millis());
- stopSpeech();state.cancelInput(millis());LoopyAudio::setCaptureEnabled(false);LoopyAudio::setPurr(false);
- reactionTestActive=true;reactionTestAt=millis();reactionTestPhase="running";waveOrigin=WaveOrigin::Manual;
- queueSpeech(Loopy::Phrase::FirmWarn1,false,Loopy::SpeechPurpose::Control);
- log("reaction_test_started","hardware demo only; warning history unchanged");ok();
+ error(409,"focus_warning_only");
 }
 inline void handleArmConfig(){
  if(!auth()||replayCheck())return;uint64_t low,high;
@@ -784,7 +831,7 @@ inline void configureNetwork(){
  server.on("/status",HTTP_GET,[]{const auto e=FocusBuddyEyes::eyeStatus();sendJSON(200,String("{\"firmware\":\"Loopy v12.3\",\"online\":")+jb(WiFi.status()==WL_CONNECTED)+",\"eyes_ready\":"+jb(e.displayReady)+",\"face\":"+jsonQuote(Loopy::faceName(static_cast<Loopy::Face>(e.face)))+",\"api\":\"/api/state\"}");});
  server.on("/api/state",HTTP_GET,[]{if(auth())sendJSON(200,stateJSON());});
  server.on("/api/events",HTTP_GET,[]{if(!auth())return;uint64_t after=0;if(server.hasArg("after")&&(!number(server.arg("after"),after)||after>UINT32_MAX)){error(400,"bad_after_sequence");return;}sendJSON(200,journal.readAfter(uint32_t(after)));});
- server.on("/api/bridge",HTTP_POST,[]{if(!auth())return;const String pending=server.arg("voice_pending");if(server.hasArg("voice_pending")&&pending!="0"&&pending!="1"){error(400,"invalid_voice_pending");return;}hostVoicePending=pending=="1";bridgeSeen=true;bridgeAt=millis();pcASR=server.arg("asr")=="1";pcWake=server.arg("wake")=="1";pcChat=server.arg("chat")=="1";hostMotionAllowed=server.arg("motion")=="1";boardWake=server.arg("board_wake")=="1";ok();});
+ server.on("/api/bridge",HTTP_POST,[]{if(!auth())return;const String pending=server.arg("voice_pending");if(server.hasArg("voice_pending")&&pending!="0"&&pending!="1"){error(400,"invalid_voice_pending");return;}hostVoicePending=pending=="1";bridgeSeen=true;bridgeAt=millis();pcASR=server.arg("asr")=="1";pcWake=server.arg("wake")=="1";pcChat=server.arg("chat")=="1";hostMotionAllowed=server.arg("motion")=="1";hostReturnAllowed=hostMotionAllowed||server.arg("park")=="1";boardWake=server.arg("board_wake")=="1";ok();});
  server.on("/api/event",HTTP_POST,handleEvent);server.on("/event",HTTP_POST,handleEvent);
  server.on("/api/text",HTTP_POST,[]{handleText(false);});server.on("/api/voice/text",HTTP_POST,[]{handleText(true);});
  server.on("/api/demo",HTTP_POST,handleDemo);server.on("/api/phrase",HTTP_POST,handlePhrase);
@@ -844,15 +891,15 @@ inline void serialCommand(String line){
  if(line=="tap"||line=="wake"){tap(false);return;}if(line=="double"){tap(true);return;}
  if(line=="chatmode"){state.setVoiceMode(Loopy::VoiceMode::Chat,now);return;}if(line=="wakemode"){state.setVoiceMode(Loopy::VoiceMode::Wake,now);return;}
  if(line=="focus"){state.startFocus("",now);return;}if(line.startsWith("task ")){state.setTask(line.substring(5).c_str(),now);return;}
- if(line=="daily"){state.endFocus(now);return;}if(line=="stop"){stopAlarm();stopSpeech();return;}
- if(line=="wave"){if(noiseCalibrationBusy()){Serial0.println("Stop noise calibration first");return;}if(LoopyHardware::startWave(now,1))waveOrigin=WaveOrigin::Manual;else Serial0.println(LoopyHardware::armStatus().lastError);return;}
+ if(line=="daily"){state.endFocus(now);return;}if(line=="stop"){stopAlarm(true);stopSpeech();return;}
+ if(line=="wave"){Serial0.println("focus_warning_only");return;}
  if(line=="mic test"){if(!startMicTest())Serial0.println("Microphone unavailable");return;}
  if(line=="mic exit"){LoopyAudio::setCaptureEnabled(false);stopSpeech();micTest.leave(now);state.cancelInput(now);return;}
  if(line=="eyes"){FocusBuddyEyes::queueEyeAction(FocusBuddyEyes::EyeAction::Normal);return;}
  if(line=="white"){FocusBuddyEyes::queueEyeAction(FocusBuddyEyes::EyeAction::White);return;}
  if(line=="look"||line=="o"){if(!FocusBuddyEyes::queueLookAroundOnce())Serial0.println("Eye queue unavailable; try again.");return;}
  if(line.startsWith("say ")){const int n=line.substring(4).toInt();if(n>0&&n<=int(Loopy::Phrase::TimerSet))queueSpeech(static_cast<Loopy::Phrase>(n),false,Loopy::SpeechPurpose::Control);return;}
- if(line.startsWith("timer ")){uint64_t seconds;if(number(line.substring(6),seconds)&&seconds&&seconds<=Loopy::ReminderPlanner::MaxTimerSeconds){const auto id=reminders.addRelative(uint32_t(seconds),Loopy::ReminderKind::Generic,"Serial timer",uptimeMs(),utcNow());if(id){save();state.requestSpeech(Loopy::Phrase::TimerSet,now,false);}}return;}
+ if(line.startsWith("timer ")){uint64_t seconds;if(number(line.substring(6),seconds)&&seconds&&seconds<=Loopy::ReminderPlanner::MaxTimerSeconds){const auto id=reminders.addRelative(uint32_t(seconds),Loopy::ReminderKind::Generic,"Serial timer",uptimeMs(),utcNow(),true);if(id){save();queueSpeech(Loopy::Phrase::TimerSet,false,Loopy::SpeechPurpose::Fixed,id);}}return;}
  Loopy::Evidence e;if(parseEvidence(line,e)){const auto s=state.snapshot(now);if(s.runMode!=Loopy::RunMode::Focus||s.awaitingTask){Serial0.println("Set a focus task first.");return;}demo=true;demoPresence=Loopy::Presence::Present;demoEvidence=e;demoAt=now;demoBeat=now-2000u;updateDemo();log("demo_evidence",line.c_str());return;}
  if(line.startsWith("text ")){tap(false);applyText(line.substring(5),false);return;}
  Serial0.println("Unknown command; enter help.");
@@ -865,9 +912,13 @@ inline void serialTick(){
  }
 }
 inline void pollHardware(){
- const uint32_t now=millis();const auto t=LoopyHardware::touch.poll(now);
+ if(LoopyHardware::retainedHome.valid && LoopyRobot::uptimeMs()>30000u)
+  LoopyHardware::retainedHome.valid=false;
+ const uint32_t now=millis();auto t=LoopyHardware::touch.poll(now);
  const uint32_t downs=LoopyHardware::touch.feedbackSequence();
+ const bool dismiss=(downs!=touchDownSeen||t!=Loopy::TouchEvent::None)&&state.snapshot(now).alarmActive;
  if(downs!=touchDownSeen){
+  LoopyHardware::retainedHome.valid=false;
   touchDownSeen=downs;lastTouchSide=LoopyHardware::touch.feedbackSide();lastTouchAt=now;lastTouchGesture="down";
   cancelNoiseCalibration("physical touch down");
   FocusBuddyEyes::touchFeedback(1);log("touch_down",lastTouchSide?"right":"left");
@@ -875,19 +926,25 @@ inline void pollHardware(){
   if(LoopyHardware::armStatus().moving){
    LoopyHardware::emergencyStop();waveOrigin=WaveOrigin::None;stopSpeech();
    if(reactionTestActive){reactionTestActive=false;reactionTestPhase="stopped";}
-   if(state.snapshot(now).alarmActive)stopAlarm();log("arm_stopped_by_touch");
+   log("arm_stopped_by_touch");
   }
+ }
+ if(dismiss){
+  stopAlarm();lastTouchGesture="dismiss";lastTouchAt=now;
+  log("physical_touch","dismiss");t=Loopy::TouchEvent::None;
  }
  if(t==Loopy::TouchEvent::Single){++touchSingleCount;lastTouchAt=now;lastTouchGesture="single";FocusBuddyEyes::touchFeedback(2);log("physical_touch","single");}
  else if(t==Loopy::TouchEvent::Double){++touchDoubleCount;lastTouchAt=now;lastTouchGesture="double";FocusBuddyEyes::touchFeedback(3);log("physical_touch","double");tap(true);}
  const auto s=state.snapshot(now);
- if(LoopyHardware::waving&&(waveOrigin==WaveOrigin::Focus||waveOrigin==WaveOrigin::Alarm)&&!autoMotionAllowed(now)){
-  LoopyHardware::emergencyStop();waveOrigin=WaveOrigin::None;
+ if(LoopyHardware::waving&&waveOrigin==WaveOrigin::Focus){
+  const auto intent=armIntent(s,now);
+  if(intent==Loopy::ArmIntent::Stop){
+   LoopyHardware::emergencyStop();waveOrigin=WaveOrigin::None;log("arm_stopped","bridge or return permission unavailable");
+  }else if(intent==Loopy::ArmIntent::ReturnHome&&LoopyHardware::armStatus().phase!=LoopyArm::Phase::ReturnHome){
+   if(LoopyHardware::arm.finishAtHome(now))log("arm_returning","warning cleared");
+   else{LoopyHardware::emergencyStop();waveOrigin=WaveOrigin::None;log("arm_stopped","return unavailable");}
+  }
  }
- if(LoopyHardware::waving&&waveOrigin==WaveOrigin::Focus&&!(s.runMode==Loopy::RunMode::Focus&&s.presence==Loopy::Presence::Present&&s.presenceFresh&&s.evidenceFresh&&s.evidence==Loopy::Evidence::Unrelated)){
-  LoopyHardware::emergencyStop();waveOrigin=WaveOrigin::None;log("arm_stopped","focus evidence changed or expired");
- }
- if(LoopyHardware::waving&&waveOrigin==WaveOrigin::Alarm&&!s.alarmActive){LoopyHardware::emergencyStop();waveOrigin=WaveOrigin::None;}
  LoopyHardware::tick(now);
  if(reactionTestActive&&!LoopyHardware::waving){
   const auto arm=LoopyHardware::armStatus();
@@ -896,12 +953,23 @@ inline void pollHardware(){
   if(!finished)stopSpeech();
   log(finished?"reaction_test_finished":"reaction_test_stopped",finished?"configured cycles complete":"motion interrupted");
  }
- if(!LoopyHardware::armStatus().moving&&!LoopyHardware::waving)waveOrigin=WaveOrigin::None;
+ if(!LoopyHardware::armStatus().moving&&!LoopyHardware::waving){
+  if(waveOrigin==WaveOrigin::Focus){
+   const auto a=LoopyHardware::armStatus();
+   const bool home=a.positioned&&a.enabled&&a.phase==LoopyArm::Phase::Hold&&fabsf(a.angleDeg)<.5f;
+   log(home?"arm_home":"arm_stopped");
+   if(home)state.onFocusWaveHome(millis());
+  }
+  waveOrigin=WaveOrigin::None;
+ }
 }
 inline void setup(){
  Serial0.begin(115200);delay(300);Serial0.println("\n=== Loopy v12.3 | independent interaction firmware ===");
  const uint32_t seed=esp_random();state.reset(millis(),seed);journal.begin(seed);restore();
- FocusBuddyEyes::beginEyes();LoopyHardware::begin();LoopyAudio::begin();restoreHardware();restoreProcessing();configureNetwork();serialLine.reserve(512);help();log("boot","daily + wake mode; no AI API calls");
+ FocusBuddyEyes::beginEyes();const auto prior=LoopyHardware::begin();LoopyAudio::begin();restoreHardware();
+ if(storageOK&&prefsReady&&LoopyHardware::armStatus().config.calibrated)
+  LoopyHardware::retainedHome=prior;
+ restoreProcessing();configureNetwork();serialLine.reserve(512);help();log("boot","daily + wake mode; no AI API calls");
 }
 inline void loop(){
  noiseCalibrationTick();pollHardware();networkTick();serialTick();pollHardware();

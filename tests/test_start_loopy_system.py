@@ -4,14 +4,36 @@ from io import StringIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from data_fusion.loopy_robot import RobotError
 from scripts import start_loopy_system as launcher
 
 
 class StartLoopySystemTest(TestCase):
+    def test_local_only_chat_does_not_request_cloud_access(self):
+        _, args = launcher._args(['--address', '192.168.1.10', '--profile', 'task.json',
+                                  '--voice-input', '--audio', '--pc-wake', '--allow-focus-chat',
+                                  '--local-chat-model', 'model.gguf'])
+        self.assertFalse(args.allow_cloud_chat)
+        self.assertTrue(args.allow_focus_chat)
+        self.assertIsNone(args.chat_max_usd)
+        self.assertEqual(args.language, 'en-US')
+
+    def test_continuous_mode_keeps_both_camera_and_bridge_running(self):
+        base = ['--address', '192.168.1.10', '--profile', 'task.json']
+        for flags, expected, camera_limit in (([], 3600, '3675'), (['--duration-seconds', '0'], 0, '0')):
+            with self.subTest(flags=flags):
+                _, args = launcher._args(base + flags)
+                self.assertEqual(args.duration_seconds, expected)
+                options = launcher._camera_args(args, Path('trial/camera'))
+                self.assertEqual(options[options.index('--max-seconds') + 1], camera_limit)
+        for value in ('-1', '14401'):
+            with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                launcher._args(base + ['--duration-seconds', value])
+
     def test_voice_wave_does_not_enable_automatic_motion(self):
         _, args = launcher._args(['--address', '192.168.1.10', '--profile', 'task.json',
                                   '--voice-input', '--voice-wave'])
@@ -57,6 +79,43 @@ class StartLoopySystemTest(TestCase):
         with patch.object(launcher, '_start_sources') as sources, self.assertRaises(RobotError):
             launcher._run(Client(), Namespace(), Path('unused'))
         sources.assert_not_called()
+
+    def test_camera_heartbeat_starts_bridge_before_any_frame_and_recovery_updates_status(self):
+        args = Namespace(audio=True, camera_url=None, duration_seconds=0, focus_demo=False)
+        client = Mock()
+        client.state.return_value = {'voice_pack': 'c-bright', 'voice_languages': ['en-GB', 'zh-CN'],
+                                     'auto_motion_guarded': True}
+        child = Mock()
+        child.poll.return_value = None
+        recovered = Event()
+
+        def start_camera(*args_, **kwargs):
+            args.camera_observations.mkdir()
+            (args.camera_observations / 'camera_observations_v4_2026-12-10.csv').touch()
+            return child
+
+        def bridge(client, args):
+            path = args.camera_observations.parent / 'status.json'
+            initial = json.loads(path.read_text(encoding='utf-8'))
+            self.assertEqual(initial['phase'], 'bridge_running')
+            self.assertEqual(initial['camera'], 'waiting_for_frames')
+            args.camera.mkdir()
+            (args.camera / 'camera_verification_v1_2026-12-10.csv').touch()
+            self.assertTrue(recovered.wait(timeout=3))
+
+        original_write = Path.write_text
+
+        def watch_status(path, data, **kwargs):
+            result = original_write(path, data, **kwargs)
+            if json.loads(data).get('camera') == 'writing':
+                recovered.set()
+            return result
+
+        with TemporaryDirectory() as folder, patch.object(launcher, '_start_sources'), \
+                patch.object(launcher.subprocess, 'Popen', start_camera), patch.object(launcher, '_bridge', bridge), \
+                patch.object(Path, 'write_text', watch_status), patch.object(launcher.time, 'sleep') as sleep:
+            launcher._run(client, args, Path(folder))
+            sleep.assert_not_called()
 
     def test_silent_collection_removes_child_secrets_and_restores_speaker(self):
         calls = []
@@ -109,5 +168,6 @@ class StartLoopySystemTest(TestCase):
         self.assertEqual(calls, [('/api/audio/mute', 1), 'camera-started', 'bridge', 'camera-stopped',
                                  ('presence', 'unknown'), ('/api/audio/mute', 0)])
         self.assertEqual(receipt['phase'], 'finished')
+        self.assertEqual(receipt['camera'], 'writing')
         self.assertEqual(receipt['camera_exit_code'], 0)
         self.assertTrue(receipt['camera_stopped_by_launcher'])

@@ -7,7 +7,7 @@ const PATTERNS=['http://*/*','https://*/*'];
 const $=id=>document.getElementById(id);
 const note=$('message');
 const DEFAULTS={enabled:false,autoText:false,browserLabel:'auto',extraBlocked:''};
-const CLIENT_VERSION=api?.runtime?.getManifest?.()?.version || '3.2.1';
+const CLIENT_VERSION=api?.runtime?.getManifest?.()?.version || '3.2.2';
 $('version').textContent='扩展版本：'+CLIENT_VERSION;
 if(!api){
   $('status').textContent='扩展 API 不可用，请重新加载扩展后从浏览器工具栏打开。';
@@ -51,15 +51,27 @@ $('auto').addEventListener('click',async()=>{
   }catch(e){note.textContent='授权失败：'+String(e);}
   await refresh();
 });
+function clearFocusText(){
+  // No current-tab lookup or activity row. Keep revocation independent of receiver availability.
+  void fetch('http://127.0.0.1:8766/focus-content-reset',{
+    method:'POST',keepalive:true,
+    headers:{'Content-Type':'application/json','X-FocusBuddy-Source':'browser-extension-v1'},
+    body:JSON.stringify({source:'browser_extension'})
+  }).catch(()=>{});
+}
 $('metadata').addEventListener('click',async()=>{
   await api.storage.local.set({enabled:true,autoText:false});
+  clearFocusText();
   await captureNow('已开启标题和网址记录。');await refresh();
 });
 $('pause').addEventListener('click',async()=>{
-  await api.storage.local.set({enabled:false});note.textContent='已暂停。';await refresh();
+  await api.storage.local.set({enabled:false});
+  clearFocusText();
+  note.textContent='已暂停。';await refresh();
 });
 $('revoke').addEventListener('click',async()=>{
   await api.storage.local.set({autoText:false});
+  clearFocusText();
   try{await api.permissions.remove({origins:PATTERNS});}catch(_){}
   note.textContent='已撤销广泛网页文字读取权限。';await refresh();
 });

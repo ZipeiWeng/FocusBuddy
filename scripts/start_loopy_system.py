@@ -34,9 +34,13 @@ def _args(argv=None):
     parser.add_argument('--address', required=True, help='Private address of the Loopy ESP32')
     parser.add_argument('--profile', required=True, type=Path, help='Existing FocusBuddy task profile JSON')
     parser.add_argument('--camera-url', help='Optional override for the separate workspace camera')
-    parser.add_argument('--duration-seconds', type=int, default=3600, help='Bridge run time, 1 to 14400 seconds')
+    parser.add_argument('--duration-seconds', type=int, default=3600,
+                        help='Bridge run time in seconds (1 to 14400). Use 0 to run until stopped.')
     parser.add_argument('--start-task', action='store_true', help='Begin the configured task immediately')
     parser.add_argument('--focus-demo', action='store_true', help='Use the opt-in 5+5 second focus demonstration')
+    parser.add_argument('--cloud-topic-review', choices=('web', 'all'),
+                        help='Allow filtered foreground text review when local focus classification abstains')
+    parser.add_argument('--topic-max-usd', help='Estimated USD limit for this run, separate from chat')
     parser.add_argument('--audio', action='store_true', help='Allow Loopy voice and cues; requires --voice-input for reply windows')
     parser.add_argument('--voice-input', action='store_true', help='Transcribe Loopy microphone clips locally')
     parser.add_argument('--pc-wake', action='store_true', help='Enable Loopy wake detection using the PC microphone')
@@ -52,17 +56,28 @@ def _args(argv=None):
     parser.add_argument('--zone', default='Europe/London', help='Time zone used for spoken reminders')
     parser.add_argument('--clear-arm', action='store_true', help='Allow only verified, calibrated non-contact motion in a cleared area')
     parser.add_argument('--voice-wave', action='store_true',
-                        help='Enable the explicit daily-mode arm wave with the stick removed and the movement area clear')
+                        help='Compatibility flag only. Daily voice gestures use the eyes and audio.')
     parser.add_argument('--allow-cloud-chat', action='store_true', help='Opt in to daily-mode OpenAI text chat')
-    parser.add_argument('--allow-focus-chat', action='store_true', help='Also allow OpenAI text chat after a user wake in focus mode')
+    parser.add_argument('--local-chat-model', type=Path, help='Local GGUF model for offline chat and budget fallback')
+    parser.add_argument('--chat-vulkan-device', type=int, help='Optional local llama.cpp Vulkan device index')
+    parser.add_argument('--allow-focus-chat', action='store_true', help='Also allow chat after a user wake in focus mode')
     parser.add_argument('--chat-max-usd', help='Positive maximum estimated chat spend for this run')
     parser.add_argument('--existing-browser-timeline', type=Path, help='CSV or daily directory from an already running browser receiver')
     parser.add_argument('--existing-phone', type=Path, help='CSV or daily directory from an already running phone receiver')
     args = parser.parse_args(argv)
-    if not 1 <= args.duration_seconds <= 14400:
-        parser.error('--duration-seconds must be between 1 and 14400')
-    if args.allow_focus_chat and not (args.allow_cloud_chat and args.pc_wake):
-        parser.error('--allow-focus-chat requires --allow-cloud-chat and --pc-wake')
+    if not 0 <= args.duration_seconds <= 14400:
+        parser.error('--duration-seconds must be between 0 and 14400')
+    if args.cloud_topic_review or args.topic_max_usd is not None:
+        try:
+            limit = Decimal(args.topic_max_usd or '0')
+        except InvalidOperation:
+            parser.error('--topic-max-usd must be a positive amount')
+        if not args.cloud_topic_review or not limit.is_finite() or limit <= 0:
+            parser.error('specify --cloud-topic-review and a positive --topic-max-usd together')
+    if args.allow_focus_chat and not ((args.allow_cloud_chat or args.local_chat_model) and args.pc_wake):
+        parser.error('--allow-focus-chat requires chat and --pc-wake')
+    if args.local_chat_model and not args.audio:
+        parser.error('--local-chat-model requires --audio')
     if args.allow_cloud_chat:
         try:
             amount = Decimal(args.chat_max_usd or '0')
@@ -97,7 +112,7 @@ def _args(argv=None):
     args.profile = local_path(args.profile)
     args.no_asr = not args.voice_input
     for name in ('existing_browser_timeline', 'existing_phone', 'whisper_model', 'sensevoice_model',
-                 'speech_cuda_packages', 'qwen_graph_packages', 'wake_word_runtime'):
+                 'speech_cuda_packages', 'qwen_graph_packages', 'wake_word_runtime', 'local_chat_model'):
         path = getattr(args, name)
         if path is not None:
             setattr(args, name, local_path(path))
@@ -161,6 +176,10 @@ def _start_sources(stack, args, run, status):
             status['browser'] = 'unavailable'
             print('Browser receiver unavailable. Use --existing-browser-timeline to read its current logs.', flush=True)
         else:
+            from data_fusion.focus_content import LivePageContent
+            args.focus_content = LivePageContent()
+            server.focus_content = args.focus_content
+            stack.callback(args.focus_content.clear)
             _own_receiver(stack, server)
             status['browser'] = 'listening'
 
@@ -191,7 +210,8 @@ def _start_sources(stack, args, run, status):
 
 
 def _camera_args(args, camera):
-    options = configured_args('local', camera_url=args.camera_url, max_seconds=args.duration_seconds + 75)
+    camera_limit = args.duration_seconds + 75 if args.duration_seconds else 0
+    options = configured_args('local', camera_url=args.camera_url, max_seconds=camera_limit)
     options[options.index('--output-dir') + 1] = str(camera)
     options[options.index('--verification-dir') + 1] = str(camera / 'verification')
     return ['-m', 'data_collection.Camera.live_yolo', *options, '--no-preview', '--no-recognition-memory']
@@ -233,12 +253,17 @@ def _run(client, args, base):
     args.output_parent = base
     args.camera_observations = run / 'camera'
     args.camera = args.camera_observations / 'verification'
-    status = {'started_utc': datetime.now(timezone.utc).isoformat(), 'phase': 'starting'}
+    status = {'started_utc': datetime.now(timezone.utc).isoformat(), 'phase': 'starting',
+              'duration_seconds': args.duration_seconds}
 
     def save_status():
         (run / 'status.json').write_text(json.dumps(status, indent=2) + '\n', encoding='utf-8')
 
     print(f'Local collection: {run}', flush=True)
+    if args.duration_seconds:
+        print(f'Bridge will stop after {args.duration_seconds} seconds. Use --duration-seconds 0 for continuous use.', flush=True)
+    else:
+        print(f'Continuous collection. Press Ctrl+C or create {base / "stop"} to stop.', flush=True)
     save_status()
     child = None
     try:
@@ -264,6 +289,11 @@ def _run(client, args, base):
                 if any(args.camera.glob('camera_verification_v1_*.csv')):
                     status['camera'] = 'writing'
                     break
+                if any(args.camera_observations.glob('camera_observations_v4_*.csv')):
+                    # A disconnected camera already writes heartbeat rows.
+                    # Voice and the other three sources can start immediately.
+                    status['camera'] = 'waiting_for_frames'
+                    break
                 time.sleep(.25)
             if (base / 'stop').exists():
                 status['phase'] = 'stopped'
@@ -272,11 +302,29 @@ def _run(client, args, base):
                 status['camera'] = 'exited'
                 print('Camera stream ended. PC/phone/browser collection can continue; see camera.log.', flush=True)
             elif status['camera'] != 'writing':
-                print('Camera has not published yet; the live bridge will keep polling.', flush=True)
+                print('Waiting for camera frames. Voice and other sources can continue.', flush=True)
             status['phase'] = 'bridge_running'
             save_status()
+            if status['camera'] in ('starting', 'waiting_for_frames'):
+                finished = Event()
+
+                def watch_first_frame():
+                    while not finished.wait(1):
+                        if child.poll() is not None:
+                            status['camera'] = 'exited'
+                        elif any(args.camera.glob('camera_verification_v1_*.csv')):
+                            status['camera'] = 'writing'
+                        else:
+                            continue
+                        save_status()
+                        return
+
+                watcher = Thread(target=watch_first_frame, daemon=True)
+                watcher.start()
+                stack.callback(watcher.join)
+                stack.callback(finished.set)
             _bridge(client, args)
-            status['phase'] = 'finished'
+            status['phase'] = 'stopped' if (base / 'stop').exists() else 'finished'
     except KeyboardInterrupt:
         status['phase'] = 'interrupted'
     except Exception:

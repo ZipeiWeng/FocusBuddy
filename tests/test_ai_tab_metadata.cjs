@@ -40,6 +40,9 @@ async function load(variant, url, options = {}) {
   const filename = path.join(__dirname, '../data_collection/PC/browser', variant, 'background.js');
   vm.runInContext(fs.readFileSync(filename, 'utf8'), context, {filename});
   await vm.runInContext('workerReady', context);
+  // The delivery suite exercises repeated ticks. This fixture tests one tab
+  // at a time and must release its worker's timer before returning.
+  context.stopFastHeartbeat?.();
   requests.length = 0;
   scriptCalls.length = 0;
   permissionCalls.length = 0;

@@ -12,8 +12,11 @@ from datetime import datetime
 import hashlib
 import json
 import math
+import unicodedata
 from pathlib import Path
 from types import MappingProxyType
+from typing import NamedTuple
+from urllib.parse import unquote
 
 from data_collection.Camera.ai_pose_paths import local_path
 from data_collection.Camera.camera_object_taxonomy import canonical_class
@@ -158,6 +161,11 @@ def _phone_app(value):
     return value if value and value.casefold() != "unknown" else None
 
 
+def _phone_identity(app):
+    # Compare the same display names as fusion, retaining the received spelling.
+    return " ".join(unicodedata.normalize("NFKC", unquote(app)).casefold().split())
+
+
 def _phone_stamp(row, received):
     stamp = _text(row.get("event_at_utc") or row.get("observed_at_utc"))
     observed = _time(stamp) if stamp else received
@@ -183,6 +191,7 @@ def read_phone(path, *additional_paths):
             batches.setdefault(received, []).append((row, event, _phone_app(_text(row["app"]))))
 
     locked = False
+    active_app = None
     newest_observation = None
     for received, batch in sorted(batches.items()):
         current = []
@@ -232,6 +241,13 @@ def read_phone(path, *additional_paths):
                           and not conflicting_closes else "unknown")
                 app = candidate if status == "active" else None
             else:
+                # As in CurrentStateTracker, a late close of A after opening B
+                # supplies no evidence about B. Never give B a fresh timestamp.
+                # Shortcuts may attach device_unlocked to the same close.
+                closes = [name for _, kind, name in batch if kind == "closed"]
+                if active_app and closes and all(
+                        name and _phone_identity(name) != _phone_identity(active_app) for name in closes):
+                    continue
                 # A close reports only one App left. Unlock with no new
                 # foreground observation must not resurrect a stale App.
                 row, event, _ = batch[-1]
@@ -239,8 +255,14 @@ def read_phone(path, *additional_paths):
 
         observed, basis, delay = _phone_stamp(row, received)
         newest_observation = observed
+        active_app = app
         values = {"status": status, "app": app, "event": event, "receipt_basis": basis,
                   "delay_seconds": delay}
+        if status == "active" and "device_unlocked" in by_event:
+            # Only the explicit lock-state check attached to this receipt
+            # supports an open-ended foreground session. Do not carry an older
+            # unlock across app switches or synthesize any new observations.
+            values["unlocked_at_report"] = True
         yield _evidence("phone", "phone_event", observed, received, values)
 
 
@@ -299,26 +321,111 @@ def _local_model(predictions):
     return None
 
 
-def _hand_phone(hand, prediction, frame):
-    if not _same_frame(hand, frame) or not _same_pixels(hand, frame):
+def _index_contact(frame, side, wrist, box, width, height):
+    """A phone may be held beyond the wrist. Require the same hand's reliable index."""
+    try:
+        landmarks = _json_value(frame.get("pose_landmarks_json"), [])
+    except (ValueError, TypeError):
         return False
+    if not isinstance(landmarks, list):
+        return False
+    scale = min(width, height)
+    x1, y1, x2, y2 = box
+    for point in landmarks:
+        if (not isinstance(point, dict) or point.get("pose_index") != 0
+                or point.get("landmark_name") != f"{side}_index"
+                or point.get("reliable") is not True or point.get("reliability_status") != "RELIABLE"):
+            continue
+        nx, ny = (_number(point.get(axis), maximum=1) for axis in ("x", "y"))
+        if nx is None or ny is None:
+            continue
+        fx, fy = nx * width, ny * height
+        if (math.hypot(fx - wrist[0], fy - wrist[1]) <= .20 * scale
+                and math.hypot(max(x1-fx, 0, fx-x2), max(y1-fy, 0, fy-y2)) <= max(3, .04 * scale)):
+            return True
+    return False
+
+
+def _grip_candidate(frame, box, width, height, *, moderate_phone=False):
+    """Use a visible wrist plus two fingertips only for cross-frame agreement.
+
+    A broken elbow chain need not hide the whole hand. For moderate phone
+    detections require this geometry even when the wrist itself is reliable.
+    This never upgrades a pose landmark or creates a direct contact.
+    """
+    try:
+        points = _json_value(frame.get("pose_landmarks_json"), [])
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(points, list):
+        return None
+    x1, y1, x2, y2 = box
+    scale = min(width, height)
+    size = max(x2-x1, y2-y1) / scale
+    if size > .65 or (moderate_phone and size < .06):
+        return None
+    visible = {}
+    for point in points:
+        if not isinstance(point, dict) or point.get("pose_index") != 0:
+            continue
+        reasons = point.get("reliability_reasons")
+        supported = (moderate_phone and point.get("reliable") is True and
+                     point.get("reliability_status") == "RELIABLE" and reasons == [])
+        partial = (point.get("reliability_status") == "UNKNOWN" and isinstance(reasons, list)
+                   and "arm_chain_incomplete" in reasons
+                   and all(r in ("arm_chain_incomplete", "same_side_arm_support_unreliable",
+                                 "same_side_wrist_unreliable") for r in reasons))
+        if (point.get("score_qualified") is not True or not (supported or partial)
+                or point.get("crop_boundary_suspected")
+                or (_number(point.get("presence"), maximum=1) or 0) < .9):
+            continue
+        nx, ny = (_number(point.get(axis), maximum=1) for axis in ("x", "y"))
+        name = point.get("landmark_name")
+        if nx is not None and ny is not None and isinstance(name, str):
+            visible[name] = (nx * width, ny * height), (_number(point.get("visibility"), maximum=1) or 0)
+
+    def distance(x, y):
+        return math.hypot(max(x1-x, 0, x-x2), max(y1-y, 0, y-y2))
+
+    for side in ("left", "right"):
+        wrist, score = visible.get(side + "_wrist", (None, 0))
+        if not wrist or score < .70 or distance(*wrist) > .13 * scale:
+            continue
+        # A less visible wrist needs two particularly clear fingertips.
+        finger_floor = .90 if score < .80 else .80
+        fingers = [visible.get(side + "_" + part, (None, 0)) for part in ("index", "thumb", "pinky")]
+        if sum(bool(pt and visibility >= finger_floor and distance(*pt) <= .035 * scale and
+                    .015 * scale <= math.dist(pt, wrist) <= .20 * scale) for pt, visibility in fingers) >= 2:
+            return (side, (x1 + x2) / (2 * scale), (y1 + y2) / (2 * scale), frame["source_frame_sha256"])
+    return None
+
+
+def _phone_proximity(hand, prediction, frame, *, continuity_only=False):
+    """Positive contact and clear separation need the same frame and reliable wrist geometry."""
+    if not _same_frame(hand, frame) or not _same_pixels(hand, frame):
+        return None
+    moderate = False
     if prediction.get("source") == "local":
         confidence = _number(prediction.get("confidence"), maximum=1)
-        if confidence is None or confidence < .60:
-            return False
+        if confidence is None or confidence < (.30 if continuity_only else .40):
+            return None
+        moderate = confidence < .60
     box = prediction.get("bbox_xyxy")
     if not isinstance(box, (list, tuple)) or len(box) != 4:
-        return False
+        return None
     points = tuple(_number(value) for value in box)
     if any(value is None for value in points):
-        return False
+        return None
     x1, y1, x2, y2 = points
     width, height = (_number(frame.get(key)) for key in ("frame_width", "frame_height"))
     if not (width and height and x1 < x2 <= width and y1 < y2 <= height):
-        return False
+        return None
+    if moderate:
+        return _grip_candidate(frame, points, width, height, moderate_phone=True)
     # A reliable dynamic crop is often much larger than the hand.
     # Use the actual wrist-to-box distance, not mere overlap with that crop.
     wrists = _mapping(hand.get("hand_status"))
+    distant = set()
     for roi in hand.get("rois") or ():
         if not isinstance(roi, dict) or roi.get("hand") not in ("left", "right"):
             continue
@@ -333,8 +440,96 @@ def _hand_phone(hand, prediction, frame):
             continue
         distance = math.hypot(max(x1-x, 0, x-x2), max(y1-y, 0, y-y2))
         if distance <= max(6, min(width, height) * .055):
-            return True
-    return False
+            return "contact"
+        if (distance <= min(width, height) * .20
+                and _index_contact(frame, roi["hand"], (x, y), points, width, height)):
+            return "contact"
+        if distance > min(width, height) * .25:
+            distant.add(roi["hand"])
+        else:
+            # A wrist close to the phone, but no dependable index: ambiguous.
+            distant.add("ambiguous")
+    if len(distant) < 2:
+        grip = _grip_candidate(frame, points, width, height)
+        if grip:
+            return grip
+    if "ambiguous" not in distant and distant:
+        return "apart" if len(distant) == 2 else "one_far"
+    return None
+
+
+def _hand_phone(hand, prediction, frame):
+    return _phone_proximity(hand, prediction, frame) == "contact"
+
+
+class _PhoneBox(NamedTuple):
+    center: tuple[float, float]
+    width: float
+    height: float
+    confidence: float
+    pixels: str
+    near_upper_body: bool
+
+
+def _phone_box(frame, predictions, people, width, height):
+    """Single local detection, in short-side units. No inferred wrist coordinates."""
+    pixels = _text(frame.get("source_frame_sha256"))
+    if not people or not pixels:
+        return None
+    boxes = []
+    for item in predictions:
+        if not (isinstance(item, dict) and item.get("accepted") is True and
+                item.get("source") == "local" and _label(item) == "cell phone"):
+            continue
+        score = _number(item.get("confidence"), maximum=1)
+        box = item.get("bbox_xyxy")
+        if not score or score < .25 or not isinstance(box, (tuple, list)) or len(box) != 4:
+            continue
+        coords = tuple(_number(v) for v in box)
+        if None not in coords and coords[0] < coords[2] <= width and coords[1] < coords[3] <= height:
+            boxes.append((score, coords))
+    # A weak overlapping duplicate is common on the full-frame / ROI boundary.
+    # A separate object still makes the association ambiguous.
+    if len(boxes) > 1:
+        boxes.sort(reverse=True)
+        left, top, right, bottom = boxes[0][1]
+        if all(score < .30 and left <= (b[0]+b[2])/2 <= right and top <= (b[1]+b[3])/2 <= bottom
+               for score, b in boxes[1:]):
+            boxes = boxes[:1]
+    if len(boxes) != 1:
+        return None
+    # A detector may report a face/upper torso inside a second full-person
+    # box. Do not associate an untracked phone with two separate people.
+    def area(b):
+        return (b[2] - b[0]) * (b[3] - b[1])
+
+    body = max(people, key=area)
+    left, top, right, bottom = body
+    for other in people:
+        overlap_x = max(0., min(body[2], other[2]) - max(body[0], other[0]))
+        overlap_y = max(0., min(body[3], other[3]) - max(body[1], other[1]))
+        # A head can extend above a torso box. Require horizontal containment
+        # and substantial vertical overlap; never join two adjacent people.
+        head = (len(people) == 2 and other[1] < body[1] and other[3] < body[3]
+                and area(other) <= .48 * area(body)
+                and overlap_x >= .85 * (other[2] - other[0])
+                and overlap_y >= .30 * (other[3] - other[1]))
+        if not head and overlap_x * overlap_y < .70 * area(other):
+            return None
+        if head:
+            top = other[1]
+    score, (x1, y1, x2, y2) = boxes[0]
+    scale = min(width, height)
+    cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+    # A partial person box may contain just the head. Preserve the phone
+    # projection for matching an existing track, without counting it as near.
+    partial = (bottom - top) * height <= .55 * scale
+    if max(left * width - cx, cx - right * width, top * height - cy, cy - bottom * height) > (
+            .50 if partial else .32) * scale:
+        return None
+    near = (left * width - .11 * scale <= cx <= right * width + .11 * scale and
+            top * height - .08 * scale <= cy <= (top + .72 * (bottom - top)) * height)
+    return _PhoneBox((cx / scale, cy / scale), (x2 - x1) / scale, (y2 - y1) / scale, score, pixels, near)
 
 
 def _camera_sample(frame, *, predictions, status, full=None, pose=None, hand=None,
@@ -361,6 +556,8 @@ def _camera_sample(frame, *, predictions, status, full=None, pose=None, hand=Non
     present = None
     person_boxes = None
     hand_state, relation_origin = "unknown", None
+    phone_view = None
+    grip = support = None
     if status == "ok":
         detections = full.get("raw_detections")
         width, height = (_number(frame.get(key)) for key in ("frame_width", "frame_height"))
@@ -383,19 +580,51 @@ def _camera_sample(frame, *, predictions, status, full=None, pose=None, hand=Non
         elif (full.get("inference_status") == "OK" and isinstance(detections, list)
               and pose_status == "NO_POSE" and camera_motion != "CAMERA_MOTION_SUSPECTED"):
             present = False
+        if (present and person_boxes is not None and camera_motion == "STABLE"
+                and "cell phone" not in labels
+                and not any(isinstance(d, dict) and _label(d) == "cell phone" for d in detections)):
+            phone_view = "not_seen"
         if pose_status == "OK" and camera_motion not in ("CAMERA_MOTION_SUSPECTED", "ERROR"):
+            proximity = []
             for item in predictions:
                 if (isinstance(item, dict) and item.get("accepted") is True and
-                        item.get("source") in ("local", "ai", "ai_cache", "user") and _label(item) == "cell phone"
-                        and _hand_phone(hand, item, frame)):
-                    hand_state, relation_origin = "phone_near_hand", item["source"]
-                    break
+                        item.get("source") in ("local", "ai", "ai_cache", "user") and _label(item) == "cell phone"):
+                    proximity.append(_phone_proximity(hand, item, frame))
+                    if isinstance(proximity[-1], tuple) and camera_motion == "STABLE":
+                        grip = proximity[-1]
+                    elif (proximity[-1] is None and camera_motion == "STABLE" and item["source"] == "local"
+                          and .30 <= (_number(item.get("confidence"), maximum=1) or 0) < .40):
+                        # Never start a pickup on a weak box. The decision layer
+                        # can use two such frames to bridge an existing grip.
+                        trace = _phone_proximity(hand, item, frame, continuity_only=True)
+                        if isinstance(trace, tuple):
+                            support = trace
+                    if proximity[-1] == "contact":
+                        hand_state, relation_origin = "phone_near_hand", item["source"]
+                        break
+            if proximity and all(p in ("apart", "one_far") for p in proximity):
+                phone_view = "apart" if all(p == "apart" for p in proximity) else "one_far"
     values = {"status": status, "present": present, "interaction": hand_state,
               "interaction_source": relation_origin, "adopted_labels": tuple(sorted(labels)),
               "adopted_evidence": tuple(dict.fromkeys(adopted)), "pose_status": pose_status,
               "person_boxes": person_boxes,
               "pose_model_version": _named(pose.get("model_name")), "camera_motion_status": camera_motion,
               "model_version": _named(model), "availability_basis": basis}
+    if phone_view:
+        values["phone_view"] = phone_view
+    if present and camera_motion == "STABLE" and "cell phone" in labels and person_boxes:
+        box = _phone_box(frame, predictions, person_boxes, width, height)
+        if box:
+            values["phone_box"] = box
+            # The exposure can miss the entire ascent of a fast pickup. Keep
+            # the existing normalized body motion as independent corroboration.
+            if (motion.get("person_motion_status") == "OK"
+                    and (_number(motion.get("person_motion_score"), maximum=1) or 0) >= .03):
+                values["phone_body_motion"] = True
+    if grip and hand_state == "unknown":
+        values["phone_grip_candidate"] = grip
+    elif support and hand_state == "unknown" and not phone_view:
+        values["phone_grip_support"] = support
     return _evidence("camera", "camera_sample", observed_at, available_at, values,
                      _frame_identity(frame) or ())
 
