@@ -1,0 +1,4 @@
+# iPhone usage events and local-only key; never upload to GitHub.
+phone_events.csv
+.phone_access_key
+__pycache__/

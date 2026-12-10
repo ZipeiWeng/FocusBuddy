@@ -1,7 +1,82 @@
 .venv/
+.venv_phone_probe/
 __pycache__/
 *.pyc
 .env
+# Local phone receiver access key, in any directory.
+.phone_access_key
 data/raw/
 **/data/*.csv
+/data/PC/pcActivityDataCollection/*.csv
+/data/PC/pcBrowserDataCollection/**/*.csv
 *.mp4
+# Private sensor and activity data
+data/
+# Private logs also remain private if copied outside data/.
+**/pcBrowserDataCollection/
+**/pcActivityDataCollection/
+**/browser_activity_*.csv
+**/pc_activity_*.csv
+**/activityTimeline/
+**/activity_timeline_*.csv
+**/phone_events.csv
+# Recorded footage in any directory.
+*.mov
+*.avi
+*.mkv
+*.webm
+*.m4v
+*.mpeg
+*.mpg
+*.wmv
+# Camera observations remain private if copied outside data/.
+**/camera_samples_*.csv
+**/camera_observations_*.csv
+**/camera_detections_*.csv
+**/camera_activity_*.csv
+**/camera_motion_*.csv
+**/camera_pose_*.csv
+**/pose_accuracy_frames_*.csv
+**/pose_accuracy_metrics_*.csv
+**/pose_ground_truth_v1.csv
+**/pose_pair_frames_v1_*.csv
+**/pose_pair_snapshots_v1_*.csv
+**/pose_comparison_*.png
+**/pose_accuracy/
+/data_collection/Camera/models/
+# Explicit camera debugging locations and local Ultralytics media output.
+**/camera_debug/
+**/camera_snapshots/
+**/camera_frames/
+runs/
+# Local YOLO experiments may include people, screens, and manual ground truth.
+/analysis/benchmarks/
+**/camera_yolo_*.csv
+**/yolo_comparison_*.csv
+**/yolo_benchmark_*.csv
+**/yolo_disagreements_*.csv
+**/yolo_ground_truth.csv
+# Opt-in YOLO image pairs also stay private under a custom --output-dir.
+**/*_frame_*_*_comparison.png
+**/*_frame_*_*_original.png
+**/capture_*_comparison.png
+**/capture_*_original.png
+# AI-assisted reference samples and labels contain private camera evidence.
+**/ai_reference/
+**/ai_annotations_v1.jsonl
+**/ai_reference_labels_*.csv
+**/ai_reference_comparison_*.png
+**/ai_pose_reference_*
+# Explicit opt-in camera test recordings, including manifests and screenshots.
+**/camera_test_media/
+# Personal object evidence, budgets, memory and opt-in training images stay local.
+**/verification/
+**/recognition_memory/
+**/ai_discovery_memory/
+**/model_versions/
+/tmp/test_artifacts/
+**/recognition_memory*.sqlite3*
+**/budget_mock.sqlite3*
+**/budget_openai.sqlite3*
+**/camera_verification_v1_*.csv
+**/verification_training_export*/

@@ -1,0 +1,39 @@
+{
+  "protocol": "focus-c-acceptance-stress-v1",
+  "seed": 2026121005,
+  "start_utc": "2026-12-10T23:59:50Z",
+  "window_seconds": 5,
+  "cases": [
+    {
+      "id":"browser_simultaneous_contradictory_titles_no_order_proof",
+      "story":"Two browser rows identify the same process and foreground domain at exactly the same UTC event and receipt clocks. One says project, the other personal. The order of these rows can vary in merged snapshots. Without an ordering proof the browser context is contested.",
+      "relations":["insufficient_evidence"],
+      "alerts":[]
+    },
+    {
+      "id":"camera_late_publication_not_available_period",
+      "story":"The C frame showing the phone interaction was captured in the first block but is only logged after it closes, then is older than the visual freshness limit. The phone is active, but neither window has admissible camera corroboration.",
+      "relations":["insufficient_evidence","insufficient_evidence"],
+      "alerts":[]
+    },
+    {
+      "id":"exact_boundary_binding_next_window_only",
+      "story":"A work Browser record becomes available exactly at the exclusive end of the first window. The active browser is otherwise known from PC. The work context can first contribute in the second window.",
+      "relations":["insufficient_evidence","work_related"],
+      "alerts":[]
+    },
+    {
+      "id":"late_refusal_cannot_rearm_fresh_unrelated",
+      "story":"A cloud Mock response misses its timeout during a contradictory period. Some local work follows. Three subsequent current, distinct desktop inputs in an unrelated channel justify one local reminder.",
+      "relations":["insufficient_evidence","work_related","possibly_unrelated","possibly_unrelated","possibly_unrelated"],
+      "alerts":[25],
+      "onsets":[10]
+    },
+    {
+      "id":"phone_batch_locked_neutralizes_same_receipt_foreground",
+      "story":"The guarded foreground report and explicit device lock have the same receive timestamp in reversed raw CSV order. Lock takes precedence. A later unlock without a new observation does not restore active app evidence.",
+      "relations":["insufficient_evidence","insufficient_evidence"],
+      "alerts":[]
+    }
+  ]
+}

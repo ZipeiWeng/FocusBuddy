@@ -1,0 +1,37 @@
+{
+  "window_title": {
+    "enabled": true,
+    "default": false,
+    "processes": {
+      "code.exe": true,
+      "winword.exe": true,
+      "excel.exe": true,
+      "powerpnt.exe": true,
+      "onenote.exe": true,
+      "notepad.exe": true,
+      "notepad++.exe": true,
+      "acrord32.exe": true,
+      "acrobat.exe": true,
+      "sumatrapdf.exe": true,
+      "foxitpdfreader.exe": true,
+      "chrome.exe": false,
+      "msedge.exe": false,
+      "firefox.exe": false,
+      "brave.exe": false,
+      "opera.exe": false,
+      "vivaldi.exe": false,
+      "chromium.exe": false,
+      "wechat.exe": false,
+      "weixin.exe": false,
+      "qq.exe": false,
+      "teams.exe": false,
+      "ms-teams.exe": false,
+      "slack.exe": false,
+      "discord.exe": false,
+      "telegram.exe": false,
+      "whatsapp.exe": false,
+      "chatgpt.exe": false,
+      "claude.exe": false
+    }
+  }
+}

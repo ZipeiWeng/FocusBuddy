@@ -1,0 +1,21 @@
+{
+  "protocol": "focus-c-cross-source-polarity-v1",
+  "seed": 2026121003,
+  "start_utc": "2026-12-10T23:59:50Z",
+  "window_seconds": 5,
+  "desktop": ["native_work", "native_unrelated", "native_unlisted", "browser_work", "browser_unrelated", "browser_unlisted", "missing"],
+  "phone": ["work", "unrelated", "unlisted", "missing"],
+  "visual": ["current_wrist_relation", "no_reliable_wrist_relation"],
+  "narrative": "Current PC activity is native or browser-bound, possibly absent. A current phone App can disagree. Pose and wrist proximity can corroborate reported phone context, independently of its category.",
+  "oracle": [
+    "When both current computer use and corroborated active phone use are present, the same explicit relation can be used. Opposing or unscoped contexts require unknown.",
+    "Uncorroborated phone App reports cannot overrule a defined active desktop context.",
+    "If no desktop is active, only a current corroborated phone App with defined task context can determine relevance.",
+    "No static one-window observation reaches the alert duration."
+  ],
+  "excluded": [
+    "The native and browser columns describe mutually exclusive active keyboard/mouse contexts. Another screen may display a background app.",
+    "Phone near the hand without a contemporaneous App report describes holding, not confirmed use.",
+    "Ungrounded task intents cannot be deduced from the observation quartet."
+  ]
+}

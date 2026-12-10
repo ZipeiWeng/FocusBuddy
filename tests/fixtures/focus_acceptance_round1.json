@@ -1,0 +1,21 @@
+{
+  "matrix": {
+    "cases_executed": 289,
+    "cases_passed": 289,
+    "cases_failed": 0,
+    "windows": 342,
+    "false_alerts": 0,
+    "missed_alerts": 0,
+    "decidable_windows": 120,
+    "decidable_unknown_windows": 0,
+    "legitimate_unknown_windows": 222,
+    "matched_unknown_windows": 222,
+    "prompt_delays_seconds": [
+      15,
+      15,
+      15,
+      18
+    ],
+    "failures": []
+  }
+}

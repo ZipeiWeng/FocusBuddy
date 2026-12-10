@@ -1,0 +1,776 @@
+{
+  "title": "Focus Buddy",
+  "date": "2026-11-17",
+  "width": 1720,
+  "height": 7954,
+  "state_url_template": "http://YOUR_PC_IP:8765/state?key=YOUR_ACCESS_KEY",
+  "observation_url_template": "http://YOUR_PC_IP:8765/observation?app=[编码App]&device_locked=false&observation_guard=[采样凭据]&key=YOUR_ACCESS_KEY",
+  "main_action_count": 38,
+  "rows": [
+    {
+      "kind": "number",
+      "depth": 0,
+      "content": [
+        [
+          "number",
+          "1"
+        ]
+      ],
+      "note": "自动化已确认锁定，日常版初值为 1。",
+      "tag": "",
+      "body": [],
+      "key": "initial_one"
+    },
+    {
+      "kind": "variable",
+      "depth": 0,
+      "content": [
+        [
+          "plain",
+          "将变量 "
+        ],
+        [
+          "variable",
+          "已经过锁屏"
+        ],
+        [
+          "plain",
+          " 设为 "
+        ],
+        [
+          "variable",
+          "数字（1）"
+        ]
+      ],
+      "note": "选择第 01 步的数字 1。",
+      "tag": "",
+      "body": [],
+      "key": ""
+    },
+    {
+      "kind": "number",
+      "depth": 0,
+      "content": [
+        [
+          "number",
+          "600"
+        ]
+      ],
+      "note": "循环次数；此前临时测试用的 5 已改回 600。",
+      "tag": "",
+      "body": [],
+      "key": ""
+    },
+    {
+      "kind": "loop",
+      "depth": 0,
+      "content": [
+        [
+          "plain",
+          "重复 "
+        ],
+        [
+          "variable",
+          "数字（600）"
+        ],
+        [
+          "plain",
+          " 次"
+        ]
+      ],
+      "note": "选择第 03 步的数字 600。",
+      "tag": "循环",
+      "body": [],
+      "key": "repeat"
+    },
+    {
+      "kind": "device",
+      "depth": 1,
+      "content": [
+        [
+          "plain",
+          "获取 "
+        ],
+        [
+          "variable",
+          "设备已锁定"
+        ]
+      ],
+      "note": "每轮重新查询一次设备锁定状态。",
+      "tag": "",
+      "body": [],
+      "key": ""
+    },
+    {
+      "kind": "if",
+      "depth": 1,
+      "content": [
+        [
+          "plain",
+          "如果 "
+        ],
+        [
+          "variable",
+          "设备已锁定"
+        ],
+        [
+          "plain",
+          " 是 "
+        ],
+        [
+          "number",
+          "1"
+        ]
+      ],
+      "note": "使用第 05 步的结果。",
+      "tag": "条件 A",
+      "body": [],
+      "key": "if_a"
+    },
+    {
+      "kind": "number",
+      "depth": 2,
+      "content": [
+        [
+          "number",
+          "1"
+        ]
+      ],
+      "note": "",
+      "tag": "",
+      "body": [],
+      "key": ""
+    },
+    {
+      "kind": "variable",
+      "depth": 2,
+      "content": [
+        [
+          "plain",
+          "将变量 "
+        ],
+        [
+          "variable",
+          "已经过锁屏"
+        ],
+        [
+          "plain",
+          " 设为 "
+        ],
+        [
+          "variable",
+          "数字（1）"
+        ]
+      ],
+      "note": "这里选择第 07 步的数字 1。",
+      "tag": "",
+      "body": [],
+      "key": ""
+    },
+    {
+      "kind": "if",
+      "depth": 1,
+      "content": [
+        [
+          "plain",
+          "否则"
+        ]
+      ],
+      "note": "设备已解锁时进入这里。",
+      "tag": "条件 A",
+      "body": [],
+      "key": ""
+    },
+    {
+      "kind": "if",
+      "depth": 2,
+      "content": [
+        [
+          "plain",
+          "如果 "
+        ],
+        [
+          "variable",
+          "已经过锁屏"
+        ],
+        [
+          "plain",
+          " 是 "
+        ],
+        [
+          "number",
+          "1"
+        ]
+      ],
+      "note": "",
+      "tag": "条件 B",
+      "body": [],
+      "key": "if_b"
+    },
+    {
+      "kind": "url",
+      "depth": 3,
+      "content": [
+        [
+          "plain",
+          "URL"
+        ]
+      ],
+      "note": "IP 与 Key 在手机上填写；此图不包含真实密钥。",
+      "tag": "",
+      "body": [
+        "http://YOUR_PC_IP:8765/state?key=YOUR_ACCESS_KEY"
+      ],
+      "key": ""
+    },
+    {
+      "kind": "get",
+      "depth": 3,
+      "content": [
+        [
+          "plain",
+          "获取 "
+        ],
+        [
+          "variable",
+          "URL"
+        ],
+        [
+          "plain",
+          " 内容"
+        ]
+      ],
+      "note": "方法 GET；输入选择第 11 步的 URL。",
+      "tag": "",
+      "body": [],
+      "key": ""
+    },
+    {
+      "kind": "dictionary",
+      "depth": 3,
+      "content": [
+        [
+          "plain",
+          "在 "
+        ],
+        [
+          "variable",
+          "URL 的内容"
+        ],
+        [
+          "plain",
+          " 中获取 "
+        ],
+        [
+          "key",
+          "observation_guard"
+        ],
+        [
+          "plain",
+          " 的值"
+        ]
+      ],
+      "note": "键名手动填写；输入选择第 12 步结果。",
+      "tag": "",
+      "body": [],
+      "key": ""
+    },
+    {
+      "kind": "variable",
+      "depth": 3,
+      "content": [
+        [
+          "plain",
+          "将变量 "
+        ],
+        [
+          "variable",
+          "采样凭据"
+        ],
+        [
+          "plain",
+          " 设为 "
+        ],
+        [
+          "variable",
+          "字典值"
+        ]
+      ],
+      "note": "这里的“字典值”来自第 13 步。",
+      "tag": "",
+      "body": [],
+      "key": ""
+    },
+    {
+      "kind": "app",
+      "depth": 3,
+      "content": [
+        [
+          "plain",
+          "获取 "
+        ],
+        [
+          "variable",
+          "当前 App"
+        ]
+      ],
+      "note": "取得凭据后，再采样当前 App。",
+      "tag": "",
+      "body": [],
+      "key": ""
+    },
+    {
+      "kind": "name",
+      "depth": 3,
+      "content": [
+        [
+          "plain",
+          "获取 "
+        ],
+        [
+          "variable",
+          "当前 App"
+        ],
+        [
+          "plain",
+          " 名称"
+        ]
+      ],
+      "note": "",
+      "tag": "",
+      "body": [],
+      "key": ""
+    },
+    {
+      "kind": "url",
+      "depth": 3,
+      "content": [
+        [
+          "plain",
+          "URL 编码 "
+        ],
+        [
+          "variable",
+          "名称"
+        ]
+      ],
+      "note": "输入选择第 16 步的名称；编码一次。",
+      "tag": "",
+      "body": [],
+      "key": ""
+    },
+    {
+      "kind": "variable",
+      "depth": 3,
+      "content": [
+        [
+          "plain",
+          "将变量 "
+        ],
+        [
+          "variable",
+          "编码App"
+        ],
+        [
+          "plain",
+          " 设为 "
+        ],
+        [
+          "variable",
+          "URL 编码后的文本"
+        ]
+      ],
+      "note": "",
+      "tag": "",
+      "body": [],
+      "key": ""
+    },
+    {
+      "kind": "device",
+      "depth": 3,
+      "content": [
+        [
+          "plain",
+          "获取 "
+        ],
+        [
+          "variable",
+          "设备已锁定"
+        ]
+      ],
+      "note": "新增的第二次查询：复查采样过程中是否重新锁屏。",
+      "tag": "",
+      "body": [],
+      "key": ""
+    },
+    {
+      "kind": "variable",
+      "depth": 3,
+      "content": [
+        [
+          "plain",
+          "将变量 "
+        ],
+        [
+          "variable",
+          "采样后锁定"
+        ],
+        [
+          "plain",
+          " 设为 "
+        ],
+        [
+          "variable",
+          "设备已锁定"
+        ]
+      ],
+      "note": "这里选择第 19 步的结果。",
+      "tag": "",
+      "body": [],
+      "key": ""
+    },
+    {
+      "kind": "if",
+      "depth": 3,
+      "content": [
+        [
+          "plain",
+          "如果 "
+        ],
+        [
+          "variable",
+          "采样后锁定"
+        ],
+        [
+          "plain",
+          " 是 "
+        ],
+        [
+          "number",
+          "0"
+        ]
+      ],
+      "note": "确认此刻未锁定，才发送观测。",
+      "tag": "条件 C",
+      "body": [],
+      "key": "if_c"
+    },
+    {
+      "kind": "text",
+      "depth": 4,
+      "content": [
+        [
+          "plain",
+          "文本"
+        ]
+      ],
+      "note": "URL 视觉换行仅为排版；手机上填写为连续地址。",
+      "tag": "",
+      "body": [
+        "http://YOUR_PC_IP:8765/observation?app=",
+        [
+          [
+            "variable",
+            "编码App"
+          ],
+          [
+            "code",
+            "&device_locked=false"
+          ]
+        ],
+        [
+          [
+            "code",
+            "&observation_guard="
+          ],
+          [
+            "variable",
+            "采样凭据"
+          ]
+        ],
+        "&key=YOUR_ACCESS_KEY"
+      ],
+      "key": ""
+    },
+    {
+      "kind": "url",
+      "depth": 4,
+      "content": [
+        [
+          "plain",
+          "URL "
+        ],
+        [
+          "variable",
+          "文本"
+        ]
+      ],
+      "note": "选择第 22 步的文本。",
+      "tag": "",
+      "body": [],
+      "key": ""
+    },
+    {
+      "kind": "get",
+      "depth": 4,
+      "content": [
+        [
+          "plain",
+          "获取 "
+        ],
+        [
+          "variable",
+          "URL"
+        ],
+        [
+          "plain",
+          " 内容"
+        ]
+      ],
+      "note": "方法 GET；输入选择第 23 步的新 URL。",
+      "tag": "",
+      "body": [],
+      "key": ""
+    },
+    {
+      "kind": "dictionary",
+      "depth": 4,
+      "content": [
+        [
+          "plain",
+          "在 "
+        ],
+        [
+          "variable",
+          "URL 的内容"
+        ],
+        [
+          "plain",
+          " 中获取 "
+        ],
+        [
+          "key",
+          "applied"
+        ],
+        [
+          "plain",
+          " 的值"
+        ]
+      ],
+      "note": "输入选择第 24 步；这是第二个“字典值”。",
+      "tag": "",
+      "body": [],
+      "key": ""
+    },
+    {
+      "kind": "if",
+      "depth": 4,
+      "content": [
+        [
+          "plain",
+          "如果 "
+        ],
+        [
+          "variable",
+          "字典值"
+        ],
+        [
+          "plain",
+          " 是 "
+        ],
+        [
+          "number",
+          "1"
+        ]
+      ],
+      "note": "选第 25 步结果，并将类型设为“数字”；没有 MB 单位。",
+      "tag": "条件 D",
+      "body": [],
+      "key": "if_d"
+    },
+    {
+      "kind": "notification",
+      "depth": 5,
+      "content": [
+        [
+          "plain",
+          "显示通知：解锁后 App "
+        ],
+        [
+          "variable",
+          "名称"
+        ]
+      ],
+      "note": "“解锁后 App”手动输入；名称选择第 16 步结果。",
+      "tag": "",
+      "body": [],
+      "key": ""
+    },
+    {
+      "kind": "stop",
+      "depth": 5,
+      "content": [
+        [
+          "plain",
+          "停止执行此快捷指令"
+        ]
+      ],
+      "note": "成功出口：整条指令到此结束，末尾的续跑不会执行。",
+      "tag": "成功停止",
+      "body": [],
+      "key": ""
+    },
+    {
+      "kind": "if",
+      "depth": 4,
+      "content": [
+        [
+          "plain",
+          "否则"
+        ]
+      ],
+      "note": "留空：本次未应用，继续走到本轮末尾。",
+      "tag": "条件 D",
+      "body": [],
+      "key": ""
+    },
+    {
+      "kind": "if",
+      "depth": 4,
+      "content": [
+        [
+          "plain",
+          "结束如果"
+        ]
+      ],
+      "note": "",
+      "tag": "条件 D",
+      "body": [],
+      "key": "end_d"
+    },
+    {
+      "kind": "if",
+      "depth": 3,
+      "content": [
+        [
+          "plain",
+          "否则"
+        ]
+      ],
+      "note": "留空：重新锁定时，本轮不发送观测。",
+      "tag": "条件 C",
+      "body": [],
+      "key": ""
+    },
+    {
+      "kind": "if",
+      "depth": 3,
+      "content": [
+        [
+          "plain",
+          "结束如果"
+        ]
+      ],
+      "note": "",
+      "tag": "条件 C",
+      "body": [],
+      "key": "end_c"
+    },
+    {
+      "kind": "if",
+      "depth": 2,
+      "content": [
+        [
+          "plain",
+          "否则"
+        ]
+      ],
+      "note": "留空。",
+      "tag": "条件 B",
+      "body": [],
+      "key": ""
+    },
+    {
+      "kind": "if",
+      "depth": 2,
+      "content": [
+        [
+          "plain",
+          "结束如果"
+        ]
+      ],
+      "note": "",
+      "tag": "条件 B",
+      "body": [],
+      "key": "end_b"
+    },
+    {
+      "kind": "if",
+      "depth": 1,
+      "content": [
+        [
+          "plain",
+          "结束如果"
+        ]
+      ],
+      "note": "",
+      "tag": "条件 A",
+      "body": [],
+      "key": "end_a"
+    },
+    {
+      "kind": "wait",
+      "depth": 1,
+      "content": [
+        [
+          "plain",
+          "等待 "
+        ],
+        [
+          "number",
+          "1"
+        ],
+        [
+          "plain",
+          " 秒"
+        ]
+      ],
+      "note": "在重复里面；放在所有“如果”结束之后。",
+      "tag": "",
+      "body": [],
+      "key": "wait"
+    },
+    {
+      "kind": "loop",
+      "depth": 0,
+      "content": [
+        [
+          "plain",
+          "结束重复"
+        ]
+      ],
+      "note": "",
+      "tag": "循环",
+      "body": [],
+      "key": "end_repeat"
+    },
+    {
+      "kind": "run",
+      "depth": 0,
+      "content": [
+        [
+          "plain",
+          "运行快捷指令 "
+        ],
+        [
+          "variable",
+          "Focus Buddy"
+        ]
+      ],
+      "note": "选择当前指令自身；后面保持为空。未提前停止时才会续跑。",
+      "tag": "",
+      "body": [],
+      "key": "self_run"
+    }
+  ]
+}

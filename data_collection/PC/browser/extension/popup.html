@@ -1,0 +1,31 @@
+﻿<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body{font:13px system-ui,sans-serif;background:#f6f8fb;color:#1b2b41;margin:0;padding:15px;width:340px;box-sizing:border-box}
+h2{font-size:17px;margin:0 0 7px}p{font-size:12px;color:#546476;line-height:1.5}
+.card{background:white;border:1px solid #e1e6ed;padding:12px;border-radius:10px;margin:9px 0}
+button{display:block;background:#2266a9;border:0;border-radius:8px;padding:10px;margin:9px 0;width:100%;font-weight:600;color:white;cursor:pointer}
+button.alt{background:#e8edf4;color:#18314d}button.warn{background:#f9e6e6;color:#883332}
+select,textarea{width:100%;box-sizing:border-box;margin:5px 0 8px;border-radius:6px;border:1px solid #c6d1df;padding:7px;background:white}
+textarea{height:52px;resize:vertical}label{display:block;font-size:12px;font-weight:600}small{display:block;color:#647487;line-height:1.5}
+#status{font-weight:700}#receiver{font-size:12px;color:#546476}
+#message{white-space:pre-line}
+</style></head><body>
+<h2>FocusBuddy · 跨浏览器监测 v3</h2>
+<small>仅向本机 Python 接收器 (127.0.0.1:8766) 发送数据。</small>
+<small id="version">扩展版本：3.2.1</small>
+<div class="card"><div id="status">读取中…</div><p id="receiver">检测接收器中…</p>
+<button id="auto">一次授权 · 自动采集当前网页文字</button>
+<button id="metadata" class="alt">仅记录当前网址和标题</button>
+<button id="capture" class="alt">立即采集并检查连接</button>
+<p id="message" role="status" aria-live="polite"></p>
+<button id="pause" class="alt">暂停监测</button></div>
+<div class="card"><label for="browserLabel">浏览器名称（识别错误时手动选择一次）</label>
+<select id="browserLabel"><option value="auto">自动识别</option><option value="chrome">Chrome</option><option value="edge">Edge</option>
+<option value="brave">Brave</option><option value="opera">Opera</option><option value="vivaldi">Vivaldi</option>
+<option value="firefox">Firefox</option><option value="safari">Safari</option><option value="chromium">Other Chromium</option><option value="other">Other</option></select>
+<label for="blocked">额外排除的网站（用空格或逗号分隔域名）</label>
+<textarea id="blocked" placeholder="e.g. university-portal.example.com"></textarea>
+<small>已默认排除常见邮箱、支付和账户页面；已知 AI 聊天页面只记录标题和服务名称，不读取聊天正文。</small></div>
+<div class="card"><strong>隐私</strong><p>仅处理当前活动标签页；排除隐身标签页。正文最多 600 字，不读取表单输入值、密码或视频帧，但正文仍可能含个人信息。请仅在自己授权的环境中开启。</p>
+<button id="revoke" class="warn">撤销网页文字读取权限</button></div>
+<script src="popup.js"></script></body></html>

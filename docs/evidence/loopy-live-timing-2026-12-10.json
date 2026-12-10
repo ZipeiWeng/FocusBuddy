@@ -1,0 +1,42 @@
+{
+  "schema": "focusbuddy-loopy-public-metrics-v1",
+  "date_utc": "2026-12-10",
+  "collection": "Anonymised subset of completed live Windows-to-ESP32 Loopy turns selected from four test runs.",
+  "method": "Matched chat_text_ready, chat_turn_submitted, chat_audio_queued and chat_reply_started by turn revision within each run. Durations are whole-turn measurements or separately logged durations for the named stage. Utterance endpoints are estimated by the bridge. Null indicates no timing was logged for that stage.",
+  "configuration": {
+    "en-US": "Warm B local fast voice",
+    "zh-CN": "C Bright original stock FP32"
+  },
+  "reply_schema": [
+    "trial",
+    "language",
+    "reply_characters",
+    "estimated_utterance_end_to_submit_ms",
+    "text_generation_ms",
+    "local_wav_synthesis_ms",
+    "estimated_utterance_end_to_playback_ms"
+  ],
+  "replies": [
+    ["T1", "zh-CN", 17, null, 969, 17453, 26687],
+    ["T2", "zh-CN", 19, null, 2797, 20578, 27688],
+    ["T3", "en-US", 45, null, 2422, 1766, 28687],
+    ["T4", "zh-CN", 15, 1625, 2563, 13218, 19375],
+    ["T5", "zh-CN", 34, 13157, 2203, 33203, 49469],
+    ["T6", "en-US", 29, 7453, 1766, 1141, 10891],
+    ["T7", "en-US", 64, 12125, 1328, 2063, 16531]
+  ],
+  "focus_voice_exit": {
+    "language": "zh-CN",
+    "observed_runs": 1,
+    "observed_state_after_exit": "daily",
+    "accepted_command_to_daily_after_ms": 150,
+    "accepted_command_to_device_confirmation_playback_start_ms": 247,
+    "device_playback_finished_event_observed": true
+  },
+  "limits": [
+    "These varied short interactions are illustrative and do not form a controlled benchmark across voices.",
+    "Some end-to-playback rows include unrelated wait time or first-run initialisation. Individual stages do not necessarily sum to the estimated total.",
+    "The exit timing starts when the accepted command is logged; it excludes recognition.",
+    "The live samples report device playback and mode events. They do not verify the physical arm sequence or both warning stages."
+  ]
+}

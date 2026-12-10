@@ -1,0 +1,4 @@
+schema_version,timestamp_utc,sample_id,activity_type,motion_state,evidence_source,confidence_status,processing_version,uncertainty_reason,camera_status,person_detected,phone_detected,person_motion_score
+camera_v1,2099-01-01T12:00:00.000Z,00000000000040008000000000000001,PERSON_VISIBLE,UNKNOWN,synthetic_camera_fixture,UNVALIDATED_HEURISTIC,camera_cues_v1,motion_unavailable,CONNECTED,1,0,
+camera_v1,2099-01-01T12:00:01.000Z,00000000000040008000000000000002,NO_PERSON_DETECTED,UNKNOWN,synthetic_camera_fixture,UNVALIDATED_HEURISTIC,camera_cues_v1,no_person_returned_by_detector,CONNECTED,0,0,
+camera_v1,2099-01-01T12:00:02.000Z,00000000000040008000000000000003,UNKNOWN,UNKNOWN,synthetic_camera_fixture,UNKNOWN,camera_cues_v1,inference_error,CONNECTED,,,

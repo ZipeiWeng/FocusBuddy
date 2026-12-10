@@ -1,0 +1,81 @@
+{
+  "matrix": {
+    "cases_executed": 289,
+    "cases_passed": 287,
+    "cases_failed": 2,
+    "windows": 342,
+    "false_alerts": 1,
+    "missed_alerts": 1,
+    "decidable_windows": 120,
+    "decidable_unknown_windows": 0,
+    "legitimate_unknown_windows": 222,
+    "matched_unknown_windows": 219,
+    "prompt_delays_seconds": [
+      15,
+      15,
+      15
+    ],
+    "failures": [
+      {
+        "id": "browser_idle_unrelated_page",
+        "passed": false,
+        "errors": [
+          "window relations expected ['insufficient_evidence', 'insufficient_evidence', 'insufficient_evidence']; got ['possibly_unrelated', 'possibly_unrelated', 'possibly_unrelated']"
+        ],
+        "windows": 3,
+        "expected_relations": [
+          "insufficient_evidence",
+          "insufficient_evidence",
+          "insufficient_evidence"
+        ],
+        "actual_relations": [
+          "possibly_unrelated",
+          "possibly_unrelated",
+          "possibly_unrelated"
+        ],
+        "expected_alert_offsets": [],
+        "actual_alert_offsets": [],
+        "false_alerts": 0,
+        "missed_alerts": 0,
+        "decidable_windows": 0,
+        "decidable_unknown_windows": 0,
+        "legitimate_unknown_windows": 3,
+        "matched_unknown_windows": 0,
+        "alert_delays_seconds": []
+      },
+      {
+        "id": "boundary_partial_interruption",
+        "passed": false,
+        "errors": [
+          "prompt UTC offsets expected [20]; got [15]"
+        ],
+        "windows": 4,
+        "expected_relations": [
+          "possibly_unrelated",
+          "possibly_unrelated",
+          "possibly_unrelated",
+          "possibly_unrelated"
+        ],
+        "actual_relations": [
+          "possibly_unrelated",
+          "possibly_unrelated",
+          "possibly_unrelated",
+          "possibly_unrelated"
+        ],
+        "expected_alert_offsets": [
+          20
+        ],
+        "actual_alert_offsets": [
+          15
+        ],
+        "false_alerts": 1,
+        "missed_alerts": 1,
+        "decidable_windows": 4,
+        "decidable_unknown_windows": 0,
+        "legitimate_unknown_windows": 0,
+        "matched_unknown_windows": 0,
+        "alert_delays_seconds": []
+      }
+    ]
+  }
+}

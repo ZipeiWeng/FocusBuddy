@@ -1,0 +1,64 @@
+{
+  "protocol": "focus-c-acceptance-held-back-v1",
+  "seed": 2026121002,
+  "start_utc": "2026-12-10T23:59:50Z",
+  "window_seconds": 5,
+  "cases": [
+    {
+      "id":"late_disk_browser_tab",
+      "story":"A recent Chrome page says the project is open. A later-arriving event was created before a recorded switch out of Chrome and has a different title. It must not become current merely because it arrived later.",
+      "oracle":"old_browser_context_cannot_rearm",
+      "relations":["work_related","work_related","insufficient_evidence"],
+      "alerts":[]
+    },
+    {
+      "id":"conflicting_context_never_alerts_with_mock_answer",
+      "story":"Workbench browser work and a physically corroborated entertainment phone App are observed together. The bounded semantic reviewer suggests unrelated. The contradiction remains insufficient evidence and repeated windows must not alert.",
+      "oracle":"mock_advice_never_overrides_conflict",
+      "relations":["insufficient_evidence","insufficient_evidence","insufficient_evidence"],
+      "alerts":[]
+    },
+    {
+      "id":"split_break_masks_threshold",
+      "story":"Unrelated activity continues in a window interrupted by a permitted break inside the window, then resumes. No elapsed-time claim can bridge the break.",
+      "oracle":"partial_scheduled_break_resets_continuity",
+      "relations":["possibly_unrelated","possibly_unrelated","possibly_unrelated","possibly_unrelated"],
+      "alerts":[20]
+    },
+    {
+      "id":"same_desktop_tail_different_episodes",
+      "story":"The latest desktop snapshots point to the same chat, but separate consecutive windows show differing foreground titles under that same app. A brief task interruption occurs before the apparent last samples.",
+      "oracle":"in_window_opposing_title_blocks_alert",
+      "relations":["possibly_unrelated","possibly_unrelated","possibly_unrelated"],
+      "alerts":[]
+    },
+    {
+      "id":"very_short_real_disconnection",
+      "story":"Every window ends with a good Camera frame and an active unrelated desktop app, but camera-only corroboration briefly disconnects in each window.",
+      "oracle":"in_window_corroborating_outage_blocks_alert",
+      "relations":["possibly_unrelated","possibly_unrelated","possibly_unrelated"],
+      "alerts":[]
+    },
+    {
+      "id":"future_browser_timestamp",
+      "story":"The browser hardware clock reports an event in the future relative to actual host receipt. Windows later acquire a fresh PC sample but no new browser event. Unmeasured clock skew must not schedule future activation of the stale page.",
+      "oracle":"future_clock_sample_does_not_reappear",
+      "relations":["insufficient_evidence","insufficient_evidence","insufficient_evidence"],
+      "alerts":[]
+    },
+    {
+      "id":"late_ai_opinion_abstains",
+      "story":"The initial conflict is valid for a mock request. Its reply misses the deadline. Wait long enough to deliver the mock reply without permitting that reply into any current decision.",
+      "oracle":"bounded_timeout_no_late_adoption",
+      "relations":["insufficient_evidence"],
+      "alerts":[]
+    },
+    {
+      "id":"repeated_background_site_overlaps_work",
+      "story":"One expected Chrome site is active. A more recent Firefox event is visible on another display but PC input remains in Chrome. Chrome context should remain usable within freshness.",
+      "oracle":"different_browser_process_cannot_overwrite_relevant_chrome",
+      "relations":["work_related","work_related"],
+      "alerts":[]
+    }
+  ]
+}

@@ -1,0 +1,71 @@
+{
+  "challenge": {
+    "cases_executed": 8,
+    "cases_passed": 6,
+    "cases_failed": 2,
+    "windows": 22,
+    "false_alerts": 0,
+    "missed_alerts": 0,
+    "decidable_windows": 14,
+    "decidable_unknown_windows": 1,
+    "legitimate_unknown_windows": 8,
+    "matched_unknown_windows": 6,
+    "prompt_delays_seconds": [
+      17
+    ],
+    "failures": [
+      {
+        "id": "future_browser_timestamp",
+        "passed": false,
+        "errors": [
+          "window relations expected ['insufficient_evidence', 'insufficient_evidence', 'insufficient_evidence']; got ['insufficient_evidence', 'work_related', 'work_related']"
+        ],
+        "windows": 3,
+        "expected_relations": [
+          "insufficient_evidence",
+          "insufficient_evidence",
+          "insufficient_evidence"
+        ],
+        "actual_relations": [
+          "insufficient_evidence",
+          "work_related",
+          "work_related"
+        ],
+        "expected_alert_offsets": [],
+        "actual_alert_offsets": [],
+        "false_alerts": 0,
+        "missed_alerts": 0,
+        "decidable_windows": 0,
+        "decidable_unknown_windows": 0,
+        "legitimate_unknown_windows": 3,
+        "matched_unknown_windows": 1,
+        "alert_delays_seconds": []
+      },
+      {
+        "id": "repeated_background_site_overlaps_work",
+        "passed": false,
+        "errors": [
+          "window relations expected ['work_related', 'work_related']; got ['work_related', 'insufficient_evidence']"
+        ],
+        "windows": 2,
+        "expected_relations": [
+          "work_related",
+          "work_related"
+        ],
+        "actual_relations": [
+          "work_related",
+          "insufficient_evidence"
+        ],
+        "expected_alert_offsets": [],
+        "actual_alert_offsets": [],
+        "false_alerts": 0,
+        "missed_alerts": 0,
+        "decidable_windows": 2,
+        "decidable_unknown_windows": 1,
+        "legitimate_unknown_windows": 0,
+        "matched_unknown_windows": 0,
+        "alert_delays_seconds": []
+      }
+    ]
+  }
+}

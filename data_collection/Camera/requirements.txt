@@ -1,0 +1,10 @@
+# Tested on Windows / Python 3.12. Existing YOLO weights are reused.
+mediapipe==1.3.0
+ultralytics==8.4.229
+opencv-contrib-python==5.1.0.95
+numpy>=2.0,<3
+# Optional bounded speech feedback; inactive until explicitly enabled.
+sounddevice==0.5.6
+requests==2.34.2
+# Runtime resource measurements and the optional existing Windows idle API.
+psutil==7.1.3

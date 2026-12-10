@@ -1,0 +1,34 @@
+{
+  "manifest_version": 3,
+  "name": "FocusBuddy Browser Sensor",
+  "version": "3.2.1",
+  "description": "Opt-in local active-tab monitoring for FocusBuddy (cross-browser).",
+  "permissions": [
+    "tabs",
+    "storage",
+    "scripting",
+    "alarms"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:8766/*"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "action": {
+    "default_title": "FocusBuddy Browser Sensor",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "scripts": [
+      "background.js"
+    ]
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "focusbuddy-iot@local.test",
+      "strict_min_version": "128.0"
+    }
+  }
+}

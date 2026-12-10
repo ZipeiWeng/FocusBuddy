@@ -1,0 +1,17 @@
+{
+  "selected_profile": "c-bright",
+  "selected_profiles_by_language": {
+    "zh-CN": "c-bright",
+    "en-US": "cosyvoice-native"
+  },
+  "approved_english_profiles": ["cosyvoice-native"],
+  "selection": "Explicitly selected by the user on 2026-12-08",
+  "cache_policy": "exact_text_only",
+  "cache_miss": "unavailable_keep_text_card",
+  "dynamic_speech_enabled": true,
+  "dynamic_audio_storage": "bounded_ram_only",
+  "english_selection_review": "User selected the old Warm B long sample: native CosyVoice3 zero-shot, warm cheerful curious prefix, original British reference retained, speed 1.0 and no DSP.",
+  "chinese_selection_review": "User confirmed C Bright for arbitrary dynamically generated Chinese dialogue.",
+  "system_voice_override": "--voice-profile system",
+  "experimental_creature_calls_enabled": false
+}

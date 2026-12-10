@@ -1,0 +1,21 @@
+{
+  "task_id": "iot_report",
+  "goal": "Review course resources and write my IoT report.",
+  "work_pc": [
+    { "process": "winword.exe", "title_contains": "IoT report" },
+    { "process": "code.exe", "title_contains": "FocusBuddy" }
+  ],
+  "work_browser": [
+    { "domain": "learn.example", "title_contains": "IoT" }
+  ],
+  "unrelated_browser": [
+    { "domain": "learn.example", "title_contains": "Comedy clips" }
+  ],
+  "work_phone": [
+    { "app": "Reference Reader" }
+  ],
+  "unrelated_phone": [
+    { "app": "Casual Games" }
+  ],
+  "breaks": []
+}

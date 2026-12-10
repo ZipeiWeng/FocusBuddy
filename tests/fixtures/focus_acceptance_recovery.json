@@ -1,0 +1,32 @@
+{
+  "protocol": "focus-c-acceptance-permutation-recovery-v1",
+  "seed": 2026121006,
+  "start_utc": "2026-12-10T23:59:50Z",
+  "window_seconds": 5,
+  "cases": [
+    {
+      "id":"contested_desktop_does_not_discard_fresh_phone",
+      "story":"PC shows contradictory exact-clock titles, with independent visible use of the work phone App. The conflicted desktop channel cannot take away the separate phone evidence.",
+      "relations":["work_related"],
+      "alerts":[]
+    },
+    {
+      "id":"equivalent_tab_notifications_different_event_names",
+      "story":"Focus and heartbeat notifications for one current tab carry the same content and exact timestamps. Those event types do not imply differing activity.",
+      "relations":["work_related"],
+      "alerts":[]
+    },
+    {
+      "id":"scoped_tab_recovery_after_tied_conflict",
+      "story":"I start with two contradictory reports of a tab, then receive a later work tab report with the same Chrome PC foreground. The first window is unknown; the later scope can recover.",
+      "relations":["insufficient_evidence","work_related"],
+      "alerts":[]
+    },
+    {
+      "id":"two_absences_with_an_exact_duplicate",
+      "story":"I leave my desk. Two distinctly timed valid camera samples show no person while PC is idle. One sample is also duplicated, which does not erase evidence from the two distinct instants.",
+      "relations":["break_or_away"],
+      "alerts":[]
+    }
+  ]
+}

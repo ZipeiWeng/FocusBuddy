@@ -1,0 +1,8 @@
+test_disclosed_pc_silent_gap_requires_fresh_browser_binding (tests.test_focus_fusion_acceptance.IndependentAcceptance.test_disclosed_pc_silent_gap_requires_fresh_browser_binding) ... ok
+test_disclosed_pc_same_clock_conflict_is_order_independent (tests.test_focus_fusion_acceptance.IndependentAcceptance.test_disclosed_pc_same_clock_conflict_is_order_independent) ... ok
+test_disclosed_duplicate_absence_same_clock_does_not_count_twice (tests.test_focus_fusion_acceptance.IndependentAcceptance.test_disclosed_duplicate_absence_same_clock_does_not_count_twice) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.004s
+
+OK

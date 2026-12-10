@@ -1,0 +1,18 @@
+# FocusBuddy browser raw data (contains web titles and text)
+/data/
+**/browser_activity_*.csv
+**/pc_activity_*.csv
+*.mp4
+*.mov
+*.avi
+*.mkv
+*.webm
+*.m4v
+*.mpeg
+*.mpg
+*.wmv
+# Environment and temporary files
+.venv/
+__pycache__/
+*.pyc
+.env

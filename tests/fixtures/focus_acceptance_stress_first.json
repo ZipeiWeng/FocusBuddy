@@ -1,0 +1,133 @@
+{
+  "matrix": {
+    "rule_version": "focus-task-context-v4",
+    "fixture_sha256": "b23d0c9d6c6ab1e4374bc304004480c9002f4c017c2e2fe9368438d4f1bd6ea5",
+    "seed": 2026121001,
+    "cases_executed": 289,
+    "cases_passed": 289,
+    "cases_failed": 0,
+    "pass_rate": 1.0,
+    "decidable_unknown_rate": 0.0,
+    "windows": 342,
+    "false_alerts": 0,
+    "missed_alerts": 0,
+    "decidable_windows": 120,
+    "decidable_unknown_windows": 0,
+    "legitimate_unknown_windows": 222,
+    "matched_unknown_windows": 222,
+    "prompt_delays_seconds": [
+      15,
+      15,
+      15,
+      18
+    ],
+    "failures": []
+  },
+  "challenge": {
+    "rule_version": "focus-task-context-v4",
+    "fixture_sha256": "ba76cead95762c629e432b3f172571bfb5befd8a424f895b1c99ce2baf507d6f",
+    "seed": 2026121002,
+    "cases_executed": 8,
+    "cases_passed": 8,
+    "cases_failed": 0,
+    "pass_rate": 1.0,
+    "decidable_unknown_rate": 0.0,
+    "windows": 22,
+    "false_alerts": 0,
+    "missed_alerts": 0,
+    "decidable_windows": 14,
+    "decidable_unknown_windows": 0,
+    "legitimate_unknown_windows": 8,
+    "matched_unknown_windows": 8,
+    "prompt_delays_seconds": [
+      17
+    ],
+    "failures": []
+  },
+  "polarity": {
+    "rule_version": "focus-task-context-v4",
+    "fixture_sha256": "8a9be0472da862c33d7efb9c916dc787d66d48c976f267e60bbe01472910223e",
+    "seed": 2026121003,
+    "cases_executed": 56,
+    "cases_passed": 56,
+    "cases_failed": 0,
+    "pass_rate": 1.0,
+    "decidable_unknown_rate": 0.0,
+    "windows": 56,
+    "false_alerts": 0,
+    "missed_alerts": 0,
+    "decidable_windows": 26,
+    "decidable_unknown_windows": 0,
+    "legitimate_unknown_windows": 30,
+    "matched_unknown_windows": 30,
+    "prompt_delays_seconds": [],
+    "failures": []
+  },
+  "final_challenge": {
+    "rule_version": "focus-task-context-v4",
+    "fixture_sha256": "f604152bd60f22107e1ba4e168e0671e4082b1cce13ff7610df194a5c3993fa8",
+    "seed": 2026121004,
+    "cases_executed": 7,
+    "cases_passed": 7,
+    "cases_failed": 0,
+    "pass_rate": 1.0,
+    "decidable_unknown_rate": 0.0,
+    "windows": 23,
+    "false_alerts": 0,
+    "missed_alerts": 0,
+    "decidable_windows": 13,
+    "decidable_unknown_windows": 0,
+    "legitimate_unknown_windows": 10,
+    "matched_unknown_windows": 10,
+    "prompt_delays_seconds": [
+      15
+    ],
+    "failures": []
+  },
+  "stress": {
+    "rule_version": "focus-task-context-v4",
+    "fixture_sha256": "ea404d1071782088c2c7e6487450ca1a80cb31b023e07ad88d5128aadf25c83f",
+    "seed": 2026121005,
+    "cases_executed": 5,
+    "cases_passed": 4,
+    "cases_failed": 1,
+    "pass_rate": 0.8,
+    "decidable_unknown_rate": 0.0,
+    "windows": 12,
+    "false_alerts": 0,
+    "missed_alerts": 0,
+    "decidable_windows": 5,
+    "decidable_unknown_windows": 0,
+    "legitimate_unknown_windows": 7,
+    "matched_unknown_windows": 6,
+    "prompt_delays_seconds": [
+      15
+    ],
+    "failures": [
+      {
+        "id": "browser_simultaneous_contradictory_titles_no_order_proof",
+        "passed": false,
+        "errors": [
+          "window relations expected ['insufficient_evidence']; got ['possibly_unrelated']",
+          "same-clock contradiction depends on row arrival order"
+        ],
+        "windows": 1,
+        "expected_relations": [
+          "insufficient_evidence"
+        ],
+        "actual_relations": [
+          "possibly_unrelated"
+        ],
+        "expected_alert_offsets": [],
+        "actual_alert_offsets": [],
+        "false_alerts": 0,
+        "missed_alerts": 0,
+        "decidable_windows": 0,
+        "decidable_unknown_windows": 0,
+        "legitimate_unknown_windows": 1,
+        "matched_unknown_windows": 0,
+        "alert_delays_seconds": []
+      }
+    ]
+  }
+}

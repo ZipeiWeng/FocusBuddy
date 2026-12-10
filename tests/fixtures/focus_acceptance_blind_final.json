@@ -1,0 +1,51 @@
+{
+  "protocol": "focus-c-acceptance-held-back-final-v1",
+  "seed": 2026121004,
+  "start_utc": "2026-12-10T23:59:50Z",
+  "window_seconds": 5,
+  "cases": [
+    {
+      "id":"same_app_brief_unscoped_context",
+      "story":"I repeatedly switch to a different channel in the same desktop application whose title collection is disabled. In every five-second window I subsequently return to a personal channel. There was no continuous known unrelated episode across that unknown activity.",
+      "relations":["possibly_unrelated","possibly_unrelated","possibly_unrelated"],
+      "alerts":[]
+    },
+    {
+      "id":"explicit_pc_health_break_same_process",
+      "story":"I start in a project tutorial in Chrome. PC reports an actual health loss without changing its last stored process. Chrome later returns but no new Browser context binds to the returned foreground episode. Do not assume its tab stayed the same.",
+      "relations":["work_related","insufficient_evidence","insufficient_evidence"],
+      "alerts":[]
+    },
+    {
+      "id":"phone_geometry_not_restored_without_new_measurement",
+      "story":"My unrelated phone use is observable, then a wrist obstruction creates a full gap. Three later clear windows can warrant one prompt, but the earlier isolated window does not contribute.",
+      "relations":["possibly_unrelated","insufficient_evidence","possibly_unrelated","possibly_unrelated","possibly_unrelated"],
+      "alerts":[25],
+      "onsets":[10]
+    },
+    {
+      "id":"phone_measured_delay_exact_boundary",
+      "story":"A project phone report was generated exactly five seconds before receipt. An independent newer report arrives 5.001 seconds after observation. Only the report at the inclusive delay limit may contribute.",
+      "relations":["insufficient_evidence","work_related","insufficient_evidence"],
+      "alerts":[]
+    },
+    {
+      "id":"per_window_ai_refusal_and_cost_cap",
+      "story":"Two recurring conflicts are separated by a work window. The authorized fake provider refuses the first, using the full permitted estimated amount. The second reaches the ceiling and cannot invoke a second provider operation.",
+      "relations":["insufficient_evidence","work_related","insufficient_evidence"],
+      "alerts":[]
+    },
+    {
+      "id":"duplicate_and_reversed_midnight_extension_events",
+      "story":"First I research in the active Chrome tab and then I switch to an unrelated tab. Browser timestamps reflect source events and arrive in a reversed disk order, including a duplicated event and repeated PC sampling across the UTC date change.",
+      "relations":["work_related","work_related","possibly_unrelated"],
+      "alerts":[]
+    },
+    {
+      "id":"camera_c_no_companion_observations",
+      "story":"Only the normal C verification CSV is available, showing adopted person and phone labels but no synchronized pose or hand record. App logs alone must not turn this into an unrelated activity or a prompt.",
+      "relations":["insufficient_evidence","insufficient_evidence","insufficient_evidence"],
+      "alerts":[]
+    }
+  ]
+}
